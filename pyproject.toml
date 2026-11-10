@@ -1,0 +1,18 @@
+[project]
+name = "kip-register"
+version = "0.1.0"
+description = "Register — утилита учёта КИП"
+requires-python = ">=3.12"
+dependencies = [
+    "Flask>=3.0",
+    "SQLAlchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.1",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

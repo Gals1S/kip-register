@@ -25,3 +25,5 @@ Register — единственная утилита экосистемы, ра�
 - [REG-SPEC.md](REG-SPEC.md) — описание утилиты.
 - [docs/decisions/REG-ADR-REGISTRY.md](docs/decisions/REG-ADR-REGISTRY.md) — реестр ADR.
 - [docs/diary/](docs/diary/) — дневники сессий.
+
+KipReg_2026!
