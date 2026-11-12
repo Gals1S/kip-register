@@ -1,14 +1,18 @@
 """Подключение к PostgreSQL и фабрика сессий.
 
 Строка подключения берётся из переменной окружения REGISTER_DATABASE_URL.
-Конкретные параметры портативной сборки PostgreSQL задаются при
-развёртывании, а не в коде.
+Значение по умолчанию читается из файла .env в корне проекта
+(load_dotenv не перезаписывает уже заданную переменную).
 """
 
 import os
 
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
+
+# Читает .env из корня проекта; существующие переменные не трогает.
+load_dotenv()
 
 
 def get_database_url() -> str:

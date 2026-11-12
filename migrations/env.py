@@ -1,8 +1,9 @@
 """Окружение Alembic для Register.
 
-Строка подключения берётся из REGISTER_DATABASE_URL (как в
-kip_register.db.session), метаданные — из kip_register.db.models.
-Значение sqlalchemy.url в alembic.ini не используется.
+Строка подключения берётся из REGISTER_DATABASE_URL: сначала из
+окружения, при отсутствии — из .env в корне проекта (load_dotenv).
+Метаданные — из kip_register.db.models. Значение sqlalchemy.url
+в alembic.ini не используется.
 
 URL не передаётся через config.set_main_option: configparser
 интерпретирует символ '%' (закодированные символы пароля вроде %21)
@@ -13,9 +14,13 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import create_engine, pool
 
 from kip_register.db.models import Base
+
+# Читает .env из корня проекта; существующие переменные не трогает.
+load_dotenv()
 
 config = context.config
 
@@ -26,11 +31,12 @@ target_metadata = Base.metadata
 
 
 def get_database_url() -> str:
-    """Строка подключения из окружения."""
+    """Строка подключения из окружения или .env."""
     url = os.environ.get("REGISTER_DATABASE_URL")
     if not url:
         raise RuntimeError(
-            "Не задана переменная окружения REGISTER_DATABASE_URL"
+            "Не задана переменная окружения REGISTER_DATABASE_URL "
+            "и не найден .env с ней"
         )
     return url
 
