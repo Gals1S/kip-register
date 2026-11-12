@@ -5,3 +5,6 @@ __pycache__/
 build/
 dist/
 .env
+pgsql/
+pgdata/
+postgresql-*-windows-x64-binaries.zip
