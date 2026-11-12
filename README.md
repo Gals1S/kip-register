@@ -21,9 +21,7 @@ Register — единственная утилита экосистемы, ра�
 
 ## Документация
 
-- [handover.md](handover.md) — правила работы утилиты.
+- [REG-handover.md](REG-handover.md) — правила работы утилиты.
 - [REG-SPEC.md](REG-SPEC.md) — описание утилиты.
 - [docs/decisions/REG-ADR-REGISTRY.md](docs/decisions/REG-ADR-REGISTRY.md) — реестр ADR.
 - [docs/diary/](docs/diary/) — дневники сессий.
-
-KipReg_2026!
