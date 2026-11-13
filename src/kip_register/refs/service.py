@@ -7,11 +7,13 @@
 user (по умолчанию "system"; точка замены при появлении аутентификации).
 created_at/updated_at — server_default и onupdate на уровне модели.
 
-Уникальность — два слоя: предварительный SELECT (дружелюбное сообщение)
-и IntegrityError как страховка от гонок между пользователями.
+Уникальность — два слоя: предварительный SELECT (дружелюбное сообщение,
+с подстановкой текущих значений при частичном обновлении) и
+IntegrityError как страховка от гонок между пользователями.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +32,11 @@ from kip_register.refs.registry import REFS_BY_URL, FieldSpec, RefSpec
 
 DEFAULT_USER = "system"
 MAX_LIMIT = 10000
+
+# Максимальное значение PostgreSQL INTEGER — id вне диапазона заведомо
+# не существует; guard до session.get, иначе драйвер падает с
+# "integer out of range" (500 вместо 404).
+MAX_INTEGER_ID = 2_147_483_647
 
 
 @dataclass
@@ -85,8 +92,15 @@ def list_items(
 
 
 def get_item(session: Session, url: str, item_id: int) -> object:
-    """Одна запись по id."""
+    """Одна запись по id.
+
+    id вне диапазона PostgreSQL INTEGER — заведомо несуществующая
+    запись (404). Guard до session.get: иначе драйвер падает с
+    "integer out of range" (500), см. REG-REPORT-001, Q15.
+    """
     spec = get_spec(url)
+    if item_id < 1 or item_id > MAX_INTEGER_ID:
+        raise RefNotFound(f"Запись {url}#{item_id} не найдена")
     obj = session.get(spec.model, item_id)
     if obj is None:
         raise RefNotFound(f"Запись {url}#{item_id} не найдена")
@@ -196,27 +210,47 @@ def _validate_value(
 
 
 def _check_unique(
-    session: Session, spec: RefSpec, cleaned: dict, *, exclude_id: int | None
+    session: Session,
+    spec: RefSpec,
+    cleaned: dict,
+    *,
+    current=None,
 ) -> None:
-    """Предварительная проверка уникальности (дружелюбное сообщение).
+    """Предварительная проверка уникальности.
 
-    Проверяет только те unique-группы, для которых в cleaned есть
-    все колонки. При обновлении исключает текущую запись.
+    Для каждой unique-группы собирает значения: переданные в cleaned,
+    недостающие — из текущей записи (current, при обновлении). Так
+    частичный PUT с неполной группой ловит конфликт до flush и
+    возвращает полный details (unique + values), как требует 3.1.
+
+    При создании (current=None) все поля группы обязательны и уже
+    проверены валидацией — неполных групп нет.
     """
     model = spec.model
     for group in spec.unique:
-        if not all(col in cleaned for col in group):
+        values: dict = {}
+        complete = True
+        for col in group:
+            if col in cleaned:
+                values[col] = cleaned[col]
+            elif current is not None:
+                values[col] = getattr(current, col)
+            else:
+                complete = False
+                break
+        if not complete:
             continue
+
         stmt = select(model.id).where(
-            *(getattr(model, col) == cleaned[col] for col in group)
+            *(getattr(model, col) == values[col] for col in group)
         )
-        if exclude_id is not None:
-            stmt = stmt.where(model.id != exclude_id)
+        if current is not None:
+            stmt = stmt.where(model.id != current.id)
         if session.scalar(stmt.limit(1)) is not None:
             raise RefDuplicateError(
                 f"Запись с такими значениями уже существует: "
-                f"{', '.join(f'{c}={cleaned[c]!r}' for c in group)}",
-                {"unique": list(group), "values": {c: cleaned[c] for c in group}},
+                f"{', '.join(f'{c}={values[c]!r}' for c in group)}",
+                {"unique": list(group), "values": values},
             )
 
 
@@ -231,7 +265,7 @@ def create_item(
     """Создаёт запись справочника."""
     spec = get_spec(url)
     cleaned = _validate_payload(session, spec, data, partial=False)
-    _check_unique(session, spec, cleaned, exclude_id=None)
+    _check_unique(session, spec, cleaned, current=None)
 
     obj = spec.model(**cleaned)
     obj.created_by = user
@@ -250,17 +284,24 @@ def create_item(
 def update_item(
     session: Session, url: str, item_id: int, data: dict, user: str = DEFAULT_USER
 ) -> object:
-    """Полное/частичное обновление записи справочника."""
+    """Частичное обновление записи справочника.
+
+    updated_at выставляется явно: SQLAlchemy не эмитит UPDATE, если
+    значения не изменились (no-op), и onupdate не срабатывает.
+    Контракт 2.5 требует «updated_at меняется» — выставляем явно,
+    чтобы UPDATE эмитился всегда (REG-REPORT-001, Q4).
+    """
     spec = get_spec(url)
     obj = get_item(session, url, item_id)
     cleaned = _validate_payload(session, spec, data, partial=True)
     if not cleaned:
         raise RefValidationError("Нет полей для обновления")
-    _check_unique(session, spec, cleaned, exclude_id=item_id)
+    _check_unique(session, spec, cleaned, current=obj)
 
     for name, value in cleaned.items():
         setattr(obj, name, value)
     obj.updated_by = user
+    obj.updated_at = datetime.now(timezone.utc)
     try:
         session.flush()
     except IntegrityError as exc:
@@ -299,9 +340,15 @@ def _constraint_name(exc: IntegrityError) -> str:
 
 
 def _translate_integrity(exc: IntegrityError, *, operation: str) -> RefError:
-    """Переводит IntegrityError в доменное исключение по имени ограничения."""
+    """Переводит IntegrityError в доменное исключение по имени ограничения.
+
+    details содержит только constraint — недокументированное operation
+    убрано (REG-REPORT-001, Q13). Конфликт UNIQUE в штатном потоке
+    ловится в _check_unique с полными unique+values; сюда попадают
+    только гонки, для которых constraint — достаточная информация.
+    """
     name = _constraint_name(exc)
-    detail = {"constraint": name, "operation": operation}
+    detail = {"constraint": name}
 
     if name.startswith("uq_"):
         return RefDuplicateError("Запись с такими значениями уже существует", detail)
