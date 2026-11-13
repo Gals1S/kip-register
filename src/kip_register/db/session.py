@@ -1,4 +1,4 @@
-"""Подключение к PostgreSQL и фабрика сессий.
+﻿"""Подключение к PostgreSQL и фабрика сессий.
 
 Строка подключения берётся из переменной окружения REGISTER_DATABASE_URL.
 Значение по умолчанию читается из файла .env в корне проекта
@@ -28,9 +28,10 @@ def get_database_url() -> str:
     return url
 
 
-def create_db_engine():
+def create_db_engine(database_url: str | None = None):
     """Создаёт движок SQLAlchemy."""
-    return create_engine(get_database_url(), future=True)
+    url = database_url or get_database_url()
+    return create_engine(url, future=True)
 
 
 def create_session_factory(engine) -> sessionmaker[Session]:

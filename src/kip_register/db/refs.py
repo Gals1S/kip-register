@@ -3,15 +3,19 @@
 Справочники — отдельный ссылочный слой. Модель проекта ссылается
 на них, не копируя. Стандартизованные коды — в справочниках;
 вариативные значения — свободный ввод или «справочник + уточнение».
+
+Все справочники наследуют AuditMixin (CORE-ADR-013): поля аудита
+последнего изменения, полная история для справочников не ведётся.
 """
 
 from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kip_register.db.base import Base
+from kip_register.db.mixins import AuditMixin
 
 
-class RefDeviceType(Base):
+class RefDeviceType(Base, AuditMixin):
     """Типы приборов."""
 
     __tablename__ = "ref_device_type"
@@ -20,7 +24,7 @@ class RefDeviceType(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefManufacturer(Base):
+class RefManufacturer(Base, AuditMixin):
     """Производители."""
 
     __tablename__ = "ref_manufacturer"
@@ -29,7 +33,7 @@ class RefManufacturer(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefDeviceModel(Base):
+class RefDeviceModel(Base, AuditMixin):
     """Модели приборов: название, тип, производитель."""
 
     __tablename__ = "ref_device_model"
@@ -47,7 +51,7 @@ class RefDeviceModel(Base):
     )
 
 
-class RefElectricalImplementation(Base):
+class RefElectricalImplementation(Base, AuditMixin):
     """Электрические реализации сигналов.
 
     У каждой записи — ровно одно число жил. Варианты (RTD 3/4 провода)
@@ -64,7 +68,7 @@ class RefElectricalImplementation(Base):
     core_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
-class RefSetpointLevel(Base):
+class RefSetpointLevel(Base, AuditMixin):
     """Уровни уставок: HHH, HH, H, L, LL, LLL."""
 
     __tablename__ = "ref_setpoint_level"
@@ -73,7 +77,7 @@ class RefSetpointLevel(Base):
     code: Mapped[str] = mapped_column(String(10), nullable=False, unique=True)
 
 
-class RefIpRating(Base):
+class RefIpRating(Base, AuditMixin):
     """Степени защиты IP."""
 
     __tablename__ = "ref_ip_rating"
@@ -82,7 +86,7 @@ class RefIpRating(Base):
     code: Mapped[str] = mapped_column(String(20), nullable=False, unique=True)
 
 
-class RefExMarking(Base):
+class RefExMarking(Base, AuditMixin):
     """Маркировки Ex."""
 
     __tablename__ = "ref_ex_marking"
@@ -91,7 +95,7 @@ class RefExMarking(Base):
     code: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
 
 
-class RefClimateRating(Base):
+class RefClimateRating(Base, AuditMixin):
     """Климатические исполнения."""
 
     __tablename__ = "ref_climate_rating"
@@ -100,7 +104,7 @@ class RefClimateRating(Base):
     code: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
 
 
-class RefWettedMaterial(Base):
+class RefWettedMaterial(Base, AuditMixin):
     """Материалы, контактирующие со средой."""
 
     __tablename__ = "ref_wetted_material"
@@ -109,7 +113,7 @@ class RefWettedMaterial(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefBodyMaterial(Base):
+class RefBodyMaterial(Base, AuditMixin):
     """Материалы корпуса."""
 
     __tablename__ = "ref_body_material"
@@ -118,7 +122,7 @@ class RefBodyMaterial(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefProcessConnectionType(Base):
+class RefProcessConnectionType(Base, AuditMixin):
     """Типы присоединения к процессу."""
 
     __tablename__ = "ref_process_connection_type"
@@ -127,7 +131,7 @@ class RefProcessConnectionType(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefCableEntryType(Base):
+class RefCableEntryType(Base, AuditMixin):
     """Типы кабельных вводов."""
 
     __tablename__ = "ref_cable_entry_type"
@@ -136,7 +140,7 @@ class RefCableEntryType(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
 
 
-class RefUnit(Base):
+class RefUnit(Base, AuditMixin):
     """Единицы измерения."""
 
     __tablename__ = "ref_unit"
@@ -145,7 +149,7 @@ class RefUnit(Base):
     name: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
 
 
-class RefDocument(Base):
+class RefDocument(Base, AuditMixin):
     """Документы проекта: тип, номер, ревизия, наименование."""
 
     __tablename__ = "ref_document"
@@ -162,7 +166,7 @@ class RefDocument(Base):
     name: Mapped[str] = mapped_column(String(500), nullable=False)
 
 
-class RefPurchaseStatus(Base):
+class RefPurchaseStatus(Base, AuditMixin):
     """Статусы закупки."""
 
     __tablename__ = "ref_purchase_status"
@@ -171,7 +175,7 @@ class RefPurchaseStatus(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
 
 
-class RefControlSystem(Base):
+class RefControlSystem(Base, AuditMixin):
     """Системы управления: РСУ, ПАЗ, ПЛК."""
 
     __tablename__ = "ref_control_system"
@@ -180,7 +184,7 @@ class RefControlSystem(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
 
 
-class RefRoom(Base):
+class RefRoom(Base, AuditMixin):
     """Помещения: номер, наименование, палуба, строительный район.
 
     Палуба и строительный район — атрибуты помещения. Вводятся один
@@ -196,7 +200,7 @@ class RefRoom(Base):
     construction_area: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
-class RefMountingType(Base):
+class RefMountingType(Base, AuditMixin):
     """Типы монтажа (фланец, кронштейн, стойка, трубопровод, стена, встроенный).
 
     Состав — данные проекта, не контракт; пополняется ответственным

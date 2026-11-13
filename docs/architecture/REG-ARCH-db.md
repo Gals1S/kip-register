@@ -39,7 +39,9 @@
 
 Все справочники — таблицы с суррогатным `id` и содержательными полями. Состав полей — по модели Core.
 
-| Таблица | Поля (кроме `id`) | Ограничения |
+**Поля аудита (CORE-ADR-013).** В каждой из 18 таблиц справочников — четыре поля аудита последнего изменения: `created_by` (text, NOT NULL, default `'system'`), `created_at` (timestamptz, NOT NULL, default `now()`), `updated_by` (text, NOT NULL, default `'system'`), `updated_at` (timestamptz, NOT NULL, default `now()`). Полная история изменений для справочников не ведётся. Поля аудита реализованы миксином `AuditMixin`; в таблице ниже они не повторяются.
+
+| Таблица | Поля (кроме `id` и аудита) | Ограничения |
 |---|---|---|
 | `ref_device_type` | `name` | `name` уникально |
 | `ref_manufacturer` | `name` | `name` уникально |
