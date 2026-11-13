@@ -1,7 +1,7 @@
 """Фабрика Flask-приложения Register.
 
 create_app() собирает приложение: подключение к БД, сессия на запрос,
-blueprint справочников, обработчики ошибок.
+blueprint справочников, обработчики ошибок, JSON-провайдер с ISO 8601.
 
 Сессия SQLAlchemy живёт в течение запроса (g.db_session) и закрывается
 в teardown_appcontext. Engine и sessionmaker хранятся в app.extensions.
@@ -12,6 +12,7 @@ from flask import Flask, g
 from kip_register.api.errors import register_error_handlers
 from kip_register.api.refs import bp as refs_bp
 from kip_register.db.session import create_db_engine, create_session_factory
+from kip_register.json_provider import ISO8601JSONProvider
 
 
 def create_app(database_url: str | None = None) -> Flask:
@@ -21,6 +22,7 @@ def create_app(database_url: str | None = None) -> Flask:
     строка подключения берётся из REGISTER_DATABASE_URL / .env.
     """
     app = Flask(__name__)
+    app.json = ISO8601JSONProvider(app)
 
     if database_url is not None:
         engine = create_db_engine(database_url)
