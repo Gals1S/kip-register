@@ -18,11 +18,13 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from kip_register.app import create_app
+from kip_register.db import refs
 from kip_register.db.base import Base
 from kip_register.db.models import (  # noqa: F401 — регистрирует таблицы
     Base as _ModelsBase,
 )
 from kip_register.db.session import create_session_factory
+from kip_register.db.standard import ProjectStandard
 
 TEST_DB_NAME = "kip_register_test"
 
@@ -36,7 +38,6 @@ def _test_database_url() -> str:
         raise RuntimeError(
             "Не задана ни REGISTER_TEST_DATABASE_URL, ни REGISTER_DATABASE_URL"
         )
-    # Заменяем имя базы в конце URL.
     head, _, _ = base.rpartition("/")
     return f"{head}/{TEST_DB_NAME}"
 
@@ -84,3 +85,86 @@ def _clean_tables(engine):
         )
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
+
+
+# ---------------------------------------------------------------------------
+# Фикстуры справочников и проектного стандарта (для тестов приборов)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def refs_set(session) -> dict:
+    """Создаёт по одной записи в каждом справочнике, нужном прибору.
+
+    Возвращает словарь: url → id. Используется для заполнения
+    project_standard и device.
+    """
+    data: dict[str, int] = {}
+
+    def _add(url: str, **fields) -> int:
+        model = __import__(
+            "kip_register.refs.registry", fromlist=["REFS_BY_URL"]
+        ).REFS_BY_URL[url].model
+        obj = model(**fields)
+        session.add(obj)
+        session.flush()
+        data[url] = obj.id
+        return obj.id
+
+    _add("device-type", name="Тип")
+    _add("manufacturer", name="Завод")
+    _add("device-model", name="Модель", device_type_id=data["device-type"],
+         manufacturer_id=data["manufacturer"])
+    _add("ip-rating", code="IP65")
+    _add("ex-marking", code="Ex ia")
+    _add("climate-rating", code="У2")
+    _add("wetted-material", name="Сталь")
+    _add("body-material", name="Алюминий")
+    _add("process-connection-type", name="Фланец")
+    _add("cable-entry-type", name="M20")
+    _add("unit", name="МПа")
+    _add("purchase-status", name="Заказано")
+    _add("room", number="101", name="Аппаратная")
+    _add("mounting-type", name="Кронштейн")
+    _add("electrical-implementation", name="4-20 мА", core_count=2)
+    _add("setpoint-level", code="HH")
+    _add("control-system", name="РСУ")
+    _add("document", doc_type="Чертёж", number="001", revision="0", name="Чертёж")
+
+    session.commit()
+    return data
+
+
+@pytest.fixture()
+def standard(session, refs_set) -> ProjectStandard:
+    """Проектный стандарт с заполненными характеристиками."""
+    std = ProjectStandard(
+        device_model_id=refs_set["device-model"],
+        name="Стандарт 1",
+        ip_rating_id=refs_set["ip-rating"],
+        ex_marking_id=refs_set["ex-marking"],
+        climate_rating_id=refs_set["climate-rating"],
+        wetted_material_id=refs_set["wetted-material"],
+        body_material_id=refs_set["body-material"],
+        process_connection_type_id=refs_set["process-connection-type"],
+        process_connection_size="DN50",
+        cable_entry_type_id=refs_set["cable-entry-type"],
+        cable_entry_count=2,
+    )
+    session.add(std)
+    session.commit()
+    session.refresh(std)
+    return std
+
+
+@pytest.fixture()
+def empty_standard(session, refs_set) -> ProjectStandard:
+    """Проектный стандарт со всеми NULL в характеристиках."""
+    std = ProjectStandard(
+        device_model_id=refs_set["device-model"],
+        name="Пустой стандарт",
+    )
+    session.add(std)
+    session.commit()
+    session.refresh(std)
+    return std
