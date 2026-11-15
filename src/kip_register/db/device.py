@@ -1,9 +1,10 @@
 """Прибор (уровень 3), см. REG-ARCH-db.md, раздел 5.
 
-Прибор ссылается на проектный стандарт. Для наследуемых полей NULL
-означает «взять из стандарта», NOT NULL — переопределение на уровне 3.
-Параметры процесса и диапазон измерений — всегда уровня 3,
-не наследуются.
+Прибор ссылается на проектный стандарт; стандарт может быть не назначен
+(черновик, CORE-ADR-014) — тогда project_standard_id = NULL и сигналы
+не создаются. Для наследуемых полей NULL означает «взять из стандарта»,
+значение — переопределение на уровне 3. Параметры процесса и диапазон
+измерений — всегда уровня 3, не наследуются.
 """
 
 from datetime import datetime
@@ -28,8 +29,8 @@ class Device(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tag: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
-    project_standard_id: Mapped[int] = mapped_column(
-        ForeignKey("project_standard.id"), nullable=False
+    project_standard_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project_standard.id"), nullable=True
     )
 
     # Характеристики: NULL — из стандарта, значение — переопределение.
@@ -106,8 +107,8 @@ class DeviceDocument(Base):
     __tablename__ = "device_document"
 
     device_id: Mapped[int] = mapped_column(
-        ForeignKey("device.id"), primary_key=True
+        ForeignKey("device.id", ondelete="CASCADE"), primary_key=True
     )
     document_id: Mapped[int] = mapped_column(
-        ForeignKey("ref_document.id"), primary_key=True
+        ForeignKey("ref_document.id", ondelete="CASCADE"), primary_key=True
     )

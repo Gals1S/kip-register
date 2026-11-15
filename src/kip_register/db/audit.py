@@ -20,7 +20,9 @@ class DeviceOverrideHistory(Base):
     __tablename__ = "device_override_history"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    device_id: Mapped[int] = mapped_column(ForeignKey("device.id"), nullable=False)
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("device.id", ondelete="CASCADE"), nullable=False
+    )
     field_name: Mapped[str] = mapped_column(String(100), nullable=False)
     old_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
     new_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -34,7 +36,9 @@ class SignalOverrideHistory(Base):
     __tablename__ = "signal_override_history"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    signal_id: Mapped[int] = mapped_column(ForeignKey("signal.id"), nullable=False)
+    signal_id: Mapped[int] = mapped_column(
+        ForeignKey("signal.id", ondelete="CASCADE"), nullable=False
+    )
     field_name: Mapped[str] = mapped_column(String(100), nullable=False)
     old_value: Mapped[str | None] = mapped_column(String(500), nullable=True)
     new_value: Mapped[str | None] = mapped_column(String(500), nullable=True)

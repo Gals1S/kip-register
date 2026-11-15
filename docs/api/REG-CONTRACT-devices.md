@@ -1,4 +1,4 @@
-﻿# REG-CONTRACT: API приборов Register
+# REG-CONTRACT: API приборов Register
 
 **Проект:** KIP_Register
 **Версия контракта Core:** KIP_Core v1.1

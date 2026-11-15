@@ -2,7 +2,8 @@
 
 Сигнал — часть прибора. Позиция задаётся составом стандарта;
 на уровне 3 не меняется. Переопределяемые поля: NULL — из стандарта.
-Система управления всегда вводится, не наследуется.
+Система управления nullable (CORE-ADR-014): при автосоздании сигналов
+по шаблону стандарта — NULL, заполняется инженером вручную.
 """
 
 from datetime import datetime
@@ -23,7 +24,9 @@ class Signal(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    device_id: Mapped[int] = mapped_column(ForeignKey("device.id"), nullable=False)
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("device.id", ondelete="CASCADE"), nullable=False
+    )
     position: Mapped[str] = mapped_column(String(20), nullable=False)
 
     # Переопределяемые поля: NULL — из стандарта.
@@ -35,9 +38,10 @@ class Signal(Base):
     )
     setpoint_value: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
 
-    # Система управления: всегда вводится, не наследуется.
-    control_system_id: Mapped[int] = mapped_column(
-        ForeignKey("ref_control_system.id"), nullable=False
+    # Система управления: не наследуется; NULL при автосоздании,
+    # заполняется вручную (CORE-ADR-014).
+    control_system_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_control_system.id"), nullable=True
     )
 
     # Аудит последнего изменения.

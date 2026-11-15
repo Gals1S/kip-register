@@ -168,3 +168,37 @@ def empty_standard(session, refs_set) -> ProjectStandard:
     session.commit()
     session.refresh(std)
     return std
+
+@pytest.fixture()
+def standard_with_signals(session, refs_set) -> ProjectStandard:
+    """Проектный стандарт с составом сигналов (AI1, DI1).
+
+    Нужен для тестов автосоздания сигналов: у обычного standard
+    шаблонов нет, сигналы не создаются.
+    """
+    from kip_register.db.standard import ProjectStandardSignal
+
+    std = ProjectStandard(
+        device_model_id=refs_set["device-model"],
+        name="Стандарт с сигналами",
+        ip_rating_id=refs_set["ip-rating"],
+    )
+    session.add(std)
+    session.flush()
+
+    session.add_all([
+        ProjectStandardSignal(
+            project_standard_id=std.id,
+            position="AI1",
+            electrical_implementation_id=refs_set["electrical-implementation"],
+            setpoint_level_id=refs_set["setpoint-level"],
+            setpoint_value=50,
+        ),
+        ProjectStandardSignal(
+            project_standard_id=std.id,
+            position="DI1",
+        ),
+    ])
+    session.commit()
+    session.refresh(std)
+    return std

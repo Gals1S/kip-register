@@ -12,6 +12,7 @@ from flask import Flask, g
 from kip_register.api.errors import register_error_handlers
 from kip_register.api.refs import bp as refs_bp
 from kip_register.api.devices import bp as devices_bp
+from kip_register.api.signals import bp as signals_bp
 from kip_register.db.session import create_db_engine, create_session_factory
 from kip_register.json_provider import ISO8601JSONProvider
 
@@ -44,6 +45,7 @@ def create_app(database_url: str | None = None) -> Flask:
 
     app.register_blueprint(refs_bp)
     app.register_blueprint(devices_bp)
+    app.register_blueprint(signals_bp)
     register_error_handlers(app)
 
     @app.get("/api/health")

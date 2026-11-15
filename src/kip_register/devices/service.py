@@ -1,34 +1,36 @@
 """Сервис CRUD для приборов Register.
 
-Прибор ссылается на проектный стандарт (project_standard). Наследуемые
-поля: NULL в device = «взять из стандарта», значение = переопределение.
-GET возвращает эффективные значения (override или из стандарта) в
-основных полях + список overrides (какие поля переопределены).
+Прибор может быть создан без проектного стандарта (черновик,
+CORE-ADR-014): project_standard_id = NULL, сигналы не создаются.
+При назначении/смене стандарта (PUT, в т.ч. POST с ID) сигналы
+пересоздаются по шаблону project_standard_signal нового стандарта;
+control_system_id = NULL (заполняется вручную). При сбросе стандарта
+в NULL старые сигналы удаляются.
+
+Наследуемые поля: NULL в device = «взять из стандарта», значение =
+переопределение. GET возвращает эффективные значения + overrides.
 
 PUT: отсутствует = не трогать; значение = override; null = сброс
-override (наследуемые) или пусто (уровень 3). Обязательные (tag,
-project_standard_id) null не принимают.
+override (наследуемые) или пусто (уровень 3).
 
-История переопределений (device_override_history) — отдельная задача;
-здесь «отслеживаемо» выполняется частично через updated_by/updated_at.
-
+История переопределений (device_override_history) — отдельная задача.
 Ошибки БД (CORE-TASK-005): системные имена ограничений не попадают
 в API — db.errors переводит их в code/message. Race-ветка 409 (tag)
-возвращает unique + values, как штатная проверка. ref для
-project_standard_id — kebab-case ("project-standard"), как у справочников.
+возвращает unique + values. ref для project_standard_id — kebab-case.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import UniqueConstraint, func, select
+from sqlalchemy import UniqueConstraint, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from kip_register.db.device import Device
 from kip_register.db.errors import constraint_name, details_for_constraint
-from kip_register.db.standard import ProjectStandard
+from kip_register.db.signal import Signal
+from kip_register.db.standard import ProjectStandard, ProjectStandardSignal
 from kip_register.refs.exceptions import (
     RefDuplicateError,
     RefError,
@@ -59,10 +61,11 @@ class FieldSpec:
 
 DEVICE_FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("tag", "str", required=True, max_length=100),
+    # project_standard_id nullable (CORE-ADR-014): прибор-черновик.
     FieldSpec(
         "project_standard_id",
         "fk",
-        required=True,
+        required=False,
         fk_model=ProjectStandard,
         ref="project-standard",
     ),
@@ -114,9 +117,8 @@ INHERITED_FIELDS: tuple[str, ...] = tuple(
 def device_to_dict(device: Device, standard: ProjectStandard | None) -> dict:
     """Сериализует прибор: эффективные значения + overrides.
 
-    В основных полях — эффективное значение: override из device, если
-    задан, иначе значение из стандарта. overrides — список наследуемых
-    полей, переопределённых в device.
+    Если project_standard_id = NULL, standard = None: наследуемые поля
+    без override остаются NULL (эффективных значений нет).
     """
     result = {col.name: getattr(device, col.name) for col in device.__table__.columns}
 
@@ -138,6 +140,13 @@ def _load_standard(session: Session, standard_id: int) -> ProjectStandard:
     if standard is None:
         raise RefNotFound(f"Проектный стандарт #{standard_id} не найден")
     return standard
+
+
+def _standard_for(session: Session, device: Device) -> ProjectStandard | None:
+    """Стандарт прибора (None — черновик)."""
+    if device.project_standard_id is None:
+        return None
+    return _load_standard(session, device.project_standard_id)
 
 
 # ---------------------------------------------------------------------------
@@ -169,19 +178,20 @@ def list_items(
 
     standards: dict[int, ProjectStandard] = {}
     for d in devices:
-        if d.project_standard_id not in standards:
-            standards[d.project_standard_id] = _load_standard(
-                session, d.project_standard_id
-            )
+        sid = d.project_standard_id
+        if sid is not None and sid not in standards:
+            standards[sid] = _load_standard(session, sid)
 
-    return [device_to_dict(d, standards[d.project_standard_id]) for d in devices], total
+    return [
+        device_to_dict(d, standards.get(d.project_standard_id) if d.project_standard_id else None)
+        for d in devices
+    ], total
 
 
 def get_item(session: Session, item_id: int) -> dict:
     """Один прибор по id; эффективные значения."""
     device = _get_device(session, item_id)
-    standard = _load_standard(session, device.project_standard_id)
-    return device_to_dict(device, standard)
+    return device_to_dict(device, _standard_for(session, device))
 
 
 def _get_device(session: Session, item_id: int) -> Device:
@@ -317,6 +327,51 @@ def _check_tag_unique(
 
 
 # ---------------------------------------------------------------------------
+# Автосоздание сигналов по шаблону стандарта
+# ---------------------------------------------------------------------------
+
+
+def _recreate_signals(
+    session: Session, device: Device, user: str
+) -> None:
+    """Пересоздаёт сигналы прибора по шаблону его стандарта.
+
+    Удаляет все сигналы прибора. Если project_standard_id = NULL —
+    сигналы не создаются (прибор-черновик). Иначе — по одной записи
+    на каждый project_standard_signal нового стандарта; переопределения
+    (электрическая реализация, уставки) и control_system_id сбрасываются
+    (CORE-ADR-014, модель Core раздел 2).
+    """
+    session.execute(delete(Signal).where(Signal.device_id == device.id))
+
+    if device.project_standard_id is None:
+        return
+
+    now = datetime.now(timezone.utc)
+    templates = session.scalars(
+        select(ProjectStandardSignal)
+        .where(
+            ProjectStandardSignal.project_standard_id
+            == device.project_standard_id
+        )
+        .order_by(ProjectStandardSignal.position)
+    ).all()
+
+    for template in templates:
+        session.add(
+            Signal(
+                device_id=device.id,
+                position=template.position,
+                control_system_id=None,
+                created_by=user,
+                created_at=now,
+                updated_by=user,
+                updated_at=now,
+            )
+        )
+
+
+# ---------------------------------------------------------------------------
 # Race-ветка 409: разбор IntegrityError по uq_
 # ---------------------------------------------------------------------------
 
@@ -369,7 +424,12 @@ def _integrity_exception(exc: IntegrityError, *, operation: str) -> RefError:
 def create_item(
     session: Session, data: dict, user: str = DEFAULT_USER
 ) -> dict:
-    """Создаёт прибор."""
+    """Создаёт прибор.
+
+    Если project_standard_id задан — сигналы создаются сразу по шаблону
+    стандарта (прибор со стандартом без сигналов — неполное состояние).
+    Если NULL — прибор-черновик, сигналы не создаются.
+    """
     cleaned = _validate_payload(session, data, partial=False)
     _check_tag_unique(session, cleaned["tag"], exclude_id=None)
 
@@ -382,6 +442,8 @@ def create_item(
     session.add(device)
     try:
         session.flush()
+        _recreate_signals(session, device, user)
+        session.flush()
     except IntegrityError as exc:
         session.rollback()
         race = _race_duplicate(exc, Device, values=cleaned)
@@ -391,8 +453,7 @@ def create_item(
     session.commit()
     session.refresh(device)
 
-    standard = _load_standard(session, device.project_standard_id)
-    return device_to_dict(device, standard)
+    return device_to_dict(device, _standard_for(session, device))
 
 
 def update_item(
@@ -400,11 +461,17 @@ def update_item(
 ) -> dict:
     """Частичное обновление прибора.
 
-    Для наследуемых полей: значение = override, null = сброс override.
-    Для полей уровня 3: null = пусто. updated_at выставляется явно,
-    чтобы UPDATE эмитился и при no-op (REG-REPORT-001, Q4).
+    При изменении project_standard_id (NULL→ID, ID1→ID2, ID→NULL)
+    сигналы пересоздаются: старые удаляются, новые — по шаблону нового
+    стандарта (или не создаются при NULL). Переопределения сигналов
+    и control_system_id сбрасываются.
+
+    updated_at выставляется явно, чтобы UPDATE эмитился и при no-op
+    (REG-REPORT-001, Q4).
     """
     device = _get_device(session, item_id)
+    old_standard_id = device.project_standard_id
+
     cleaned = _validate_payload(session, data, partial=True)
     if not cleaned:
         raise RefValidationError("Нет полей для обновления")
@@ -420,8 +487,17 @@ def update_item(
         setattr(device, name, value)
     device.updated_by = user
     device.updated_at = datetime.now(timezone.utc)
+
+    standard_changed = (
+        "project_standard_id" in cleaned
+        and device.project_standard_id != old_standard_id
+    )
+
     try:
         session.flush()
+        if standard_changed:
+            _recreate_signals(session, device, user)
+            session.flush()
     except IntegrityError as exc:
         session.rollback()
         race = _race_duplicate(exc, Device, values=snapshot)
@@ -431,8 +507,7 @@ def update_item(
     session.commit()
     session.refresh(device)
 
-    standard = _load_standard(session, device.project_standard_id)
-    return device_to_dict(device, standard)
+    return device_to_dict(device, _standard_for(session, device))
 
 
 def delete_item(session: Session, item_id: int) -> None:

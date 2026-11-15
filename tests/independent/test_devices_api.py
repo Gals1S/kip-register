@@ -384,24 +384,10 @@ def test_devices_missing_both(client):
     body = assert_4xx(r, 400)
     assert body["details"]["field"] == "tag"
 
-
-def test_devices_missing_project_standard(client):
-    r = client.post("/api/devices", json={"tag": "PT-1"})
-    body = assert_4xx(r, 400)
-    assert body["details"]["field"] == "project_standard_id"
-
-
 def test_devices_null_tag(client, standard):
     r = client.post("/api/devices", json={"tag": None, "project_standard_id": standard.id})
     body = assert_4xx(r, 400)
     assert body["details"]["field"] == "tag"
-
-
-def test_devices_null_project_standard(client):
-    r = client.post("/api/devices", json={"tag": "PT-1", "project_standard_id": None})
-    body = assert_4xx(r, 400)
-    assert body["details"]["field"] == "project_standard_id"
-
 
 def test_devices_null_tag_vs_missing_ps(client):
     # single pass by field order: tag (#1) null checked before missing ps (#2)

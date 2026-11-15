@@ -104,10 +104,13 @@ class TestValidation:
         assert response.status_code == 400
         assert response.get_json()["details"]["field"] == "tag"
 
-    def test_missing_required_standard(self, client):
+    def test_create_without_standard_is_draft(self, client):
+        """POST без project_standard_id → 201, прибор-черновик (CORE-ADR-014)."""
         response = client.post("/api/devices", json={"tag": "PT-1"})
-        assert response.status_code == 400
-        assert response.get_json()["details"]["field"] == "project_standard_id"
+        assert response.status_code == 201
+        body = response.get_json()
+        assert body["project_standard_id"] is None
+        assert body["overrides"] == []
 
     def test_unknown_field(self, client, standard):
         response = client.post(

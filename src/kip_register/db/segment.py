@@ -114,8 +114,8 @@ class SegmentSignal(Base):
     __tablename__ = "segment_signal"
 
     signal_id: Mapped[int] = mapped_column(
-        ForeignKey("signal.id"), primary_key=True
+        ForeignKey("signal.id", ondelete="CASCADE"), primary_key=True
     )
     segment_id: Mapped[int] = mapped_column(
-        ForeignKey("segment.id"), primary_key=True
+        ForeignKey("segment.id", ondelete="CASCADE"), primary_key=True
     )
