@@ -1,4 +1,4 @@
-# REG-CONTRACT: API приборов Register
+﻿# REG-CONTRACT: API приборов Register
 
 **Проект:** KIP_Register
 **Версия контракта Core:** KIP_Core v1.1
@@ -203,7 +203,7 @@
 - **Numeric:** `int`, `float` или `Decimal`, не `bool`. Отдаётся как JSON-число.
 - **FK:** `int`, не `bool`, запись существует.
 - **NULL:** nullable — допустим; обязательное — 400, `details.field`.
-- **Аудит:** `created_by` = `updated_by` = `"system"`; `created_at` = `updated_at` при создании; ISO 8601 UTC.
+- **Аудит:** `created_by`/`updated_by` — строка, не `null` (текущее значение `"system"` — заглушка до аутентификации, характеризационно; строгий тест на точное значение не писать); `created_at` = `updated_at` при создании; ISO 8601 UTC.
 
 ## 9. Пробелы в спецификации (закрытые и открытые)
 
