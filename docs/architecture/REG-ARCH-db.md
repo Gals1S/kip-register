@@ -94,7 +94,7 @@
 | Поле | Тип / связь | Правило |
 |---|---|---|
 | `id` | PK | — |
-| `project_standard_id` | FK → `project_standard` | NOT NULL |
+| `project_standard_id` | FK → `project_standard` | nullable; NULL — черновик без стандарта (CORE-ADR-014) |
 | `position` | text | NOT NULL; `AI1`, `AO1`, `DI1`, `DO1`… |
 | `electrical_implementation_id` | FK → `ref_electrical_implementation` | nullable (значение по умолчанию) |
 | `setpoint_level_id` | FK → `ref_setpoint_level` | nullable |
@@ -106,7 +106,7 @@
 
 ### 5.1. `device`
 
-Прибор ссылается на проектный стандарт; стандарт — на модель. Смена модели прибора — смена `project_standard_id`.
+Прибор ссылается на проектный стандарт; стандарт — на модель. `project_standard_id` nullable: прибор может быть создан как черновик (только `tag`), стандарт назначается позже. При назначении/смене стандарта сигналы прибора пересоздаются по шаблону `project_standard_signal` нового стандарта; `control_system_id` = NULL, переопределения сигналов сбрасываются. При сбросе в NULL сигналы удаляются (CORE-ADR-014).
 
 Поля характеристик и параметров процесса — nullable. `NULL` означает «наследовать из стандарта» (для полей, которые наследуются). `NOT NULL` — переопределение на уровне 3.
 
@@ -151,8 +151,8 @@
 
 | Поле | Тип / связь |
 |---|---|
-| `device_id` | FK → `device` |
-| `document_id` | FK → `ref_document` |
+| `device_id` | FK → `device`, ON DELETE CASCADE |
+| `document_id` | FK → `ref_document`, ON DELETE CASCADE |
 
 PK составной `(device_id, document_id)`.
 
@@ -165,12 +165,12 @@ PK составной `(device_id, document_id)`.
 | Поле | Тип / связь | Правило |
 |---|---|---|
 | `id` | PK | — |
-| `device_id` | FK → `device` | NOT NULL |
+| `device_id` | FK → `device`, ON DELETE CASCADE | NOT NULL |
 | `position` | text | NOT NULL |
 | `electrical_implementation_id` | FK → `ref_electrical_implementation` | nullable; NULL — из стандарта |
 | `setpoint_level_id` | FK → `ref_setpoint_level` | nullable; NULL — из стандарта |
 | `setpoint_value` | numeric | nullable; NULL — из стандарта |
-| `control_system_id` | FK → `ref_control_system` | NOT NULL; всегда вводится, не наследуется |
+| `control_system_id` | FK → `ref_control_system` | nullable; не наследуется, NULL при автосоздании, заполняется вручную (CORE-ADR-014) |
 | `created_by` | text | NOT NULL |
 | `created_at` | timestamptz | NOT NULL |
 | `updated_by` | text | NOT NULL |
@@ -224,13 +224,14 @@ PK составной `(device_id, document_id)`.
 - ровно один адрес A заполнен: `CHECK (num_nonnulls(address_a_device_id, address_a_junction_box_id, address_a_cabinet_id) = 1)`;
 - ровно один адрес B заполнен: `CHECK (num_nonnulls(address_b_device_id, address_b_junction_box_id, address_b_cabinet_id) = 1)`;
 - адрес A и адрес B не совпадают (не тот же прибор / та же коробка / тот же шкаф).
+- FK адресов (`address_a_*`, `address_b_*` → `device`/`junction_box`/`cabinet`) — NO ACTION: сегмент самостоятельный физический объект, удаление прибора-адреса блокируется (409), пока сегмент не переназначен.
 
 ### 8.2. `segment_signal`
 
 | Поле | Тип / связь |
 |---|---|
-| `signal_id` | FK → `signal` |
-| `segment_id` | FK → `segment` |
+| `signal_id` | FK → `signal`, ON DELETE CASCADE |
+| `segment_id` | FK → `segment`, ON DELETE CASCADE |
 
 PK составной `(signal_id, segment_id)`. Дополнительный индекс `(segment_id, signal_id)`.
 
@@ -245,7 +246,7 @@ PK составной `(signal_id, segment_id)`. Дополнительный и
 | Поле | Тип / связь | Правило |
 |---|---|---|
 | `id` | PK | — |
-| `device_id` | FK → `device` | NOT NULL |
+| `device_id` | FK → `device`, ON DELETE CASCADE | NOT NULL |
 | `field_name` | text | NOT NULL; имя переопределяемого поля |
 | `old_value` | text | nullable |
 | `new_value` | text | nullable |
@@ -257,7 +258,7 @@ PK составной `(signal_id, segment_id)`. Дополнительный и
 | Поле | Тип / связь | Правило |
 |---|---|---|
 | `id` | PK | — |
-| `signal_id` | FK → `signal` | NOT NULL |
+| `signal_id` | FK → `signal`, ON DELETE CASCADE | NOT NULL |
 | `field_name` | text | NOT NULL |
 | `old_value` | text | nullable |
 | `new_value` | text | nullable |
