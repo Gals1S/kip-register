@@ -253,6 +253,35 @@ class TestCheck:
         assert device["range_min"] == 50
         assert device["range_max"] == 50
 
+    def test_put_range_min_conflicts_with_existing_max(self, client, standard):
+        """PUT range_min=5 при существующем range_max=4 → 400 range_error.
+
+        CHECK применяется к итоговой строке БД (REG-REPORT-003, Q5):
+        после UPDATE строка противоречива → range_error.
+        """
+        device = _create(client, standard.id, range_min=0, range_max=4)
+        response = client.put(
+            f"/api/devices/{device['id']}", json={"range_min": 5}
+        )
+        assert response.status_code == 400
+        body = response.get_json()
+        assert body["details"]["code"] == "range_error"
+
+    def test_put_range_max_conflicts_with_existing_min(self, client, standard):
+        """PUT range_max=3 при существующем range_min=5 → 400 range_error."""
+        device = _create(client, standard.id, range_min=5, range_max=10)
+        response = client.put(
+            f"/api/devices/{device['id']}", json={"range_max": 3}
+        )
+        assert response.status_code == 400
+        body = response.get_json()
+        assert body["details"]["code"] == "range_error"
+
+    def test_post_range_min_only_passes(self, client, standard):
+        """POST только range_min, range_max NULL → 201 (CHECK проходит на NULL)."""
+        device = _create(client, standard.id, range_min=5)
+        assert device["range_min"] == 5
+        assert device["range_max"] is None
 
 class TestNotFound:
     def test_get_missing(self, client):
