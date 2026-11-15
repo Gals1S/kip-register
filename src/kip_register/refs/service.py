@@ -10,15 +10,20 @@ created_at/updated_at — server_default и onupdate на уровне моде�
 Уникальность — два слоя: предварительный SELECT (дружелюбное сообщение,
 с подстановкой текущих значений при частичном обновлении) и
 IntegrityError как страховка от гонок между пользователями.
+
+Ошибки БД (CORE-TASK-005): системные имена ограничений не попадают
+в API — db.errors переводит их в code/message. Race-ветка 409 (uq_*)
+возвращает unique + values, как штатная проверка.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import UniqueConstraint, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from kip_register.db.errors import constraint_name, details_for_constraint
 from kip_register.refs.exceptions import (
     RefDuplicateError,
     RefError,
@@ -255,6 +260,46 @@ def _check_unique(
 
 
 # ---------------------------------------------------------------------------
+# Race-ветка 409: разбор IntegrityError по uq_
+# ---------------------------------------------------------------------------
+
+
+def _unique_fields_for(model, name: str) -> tuple[str, ...] | None:
+    """Поля UNIQUE-группы по имени ограничения в модели.
+
+    Нужно для race-ветки 409: IntegrityError несёт имя ограничения,
+    но не поля; извлекаем их из __table__.constraints. None —
+    ограничение не найдено (не uq_ или имя не совпало).
+    """
+    for constraint in model.__table__.constraints:
+        if isinstance(constraint, UniqueConstraint) and constraint.name == name:
+            return tuple(col.name for col in constraint.columns)
+    return None
+
+
+def _race_duplicate(
+    exc: IntegrityError, model, *, values: dict
+) -> RefDuplicateError | None:
+    """Формирует RefDuplicateError для race-ветки 409 (uq_*).
+
+    values — снимок значений полей (переданных + текущих) до flush.
+    Если ограничение не uq_ или не найдено в модели — None.
+    """
+    name = constraint_name(exc)
+    if not name.startswith("uq_"):
+        return None
+    fields = _unique_fields_for(model, name)
+    if not fields:
+        return None
+    group_values = {f: values.get(f) for f in fields}
+    return RefDuplicateError(
+        f"Запись с такими значениями уже существует: "
+        f"{', '.join(f'{c}={group_values[c]!r}' for c in fields)}",
+        {"unique": list(fields), "values": group_values},
+    )
+
+
+# ---------------------------------------------------------------------------
 # Запись
 # ---------------------------------------------------------------------------
 
@@ -275,7 +320,15 @@ def create_item(
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="insert") from exc
+        race = _race_duplicate(exc, spec.model, values=cleaned)
+        if race is not None:
+            raise race from exc
+        raise RefValidationError(
+            details_for_constraint(
+                constraint_name(exc), operation="insert"
+            )["message"],
+            details_for_constraint(constraint_name(exc), operation="insert"),
+        ) from exc
     session.commit()
     session.refresh(obj)
     return obj
@@ -298,6 +351,11 @@ def update_item(
         raise RefValidationError("Нет полей для обновления")
     _check_unique(session, spec, cleaned, current=obj)
 
+    # Снимок значений для race-ветки: переданные + текущие.
+    snapshot = {
+        f.name: cleaned.get(f.name, getattr(obj, f.name)) for f in spec.fields
+    }
+
     for name, value in cleaned.items():
         setattr(obj, name, value)
     obj.updated_by = user
@@ -306,7 +364,15 @@ def update_item(
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="update") from exc
+        race = _race_duplicate(exc, spec.model, values=snapshot)
+        if race is not None:
+            raise race from exc
+        raise RefValidationError(
+            details_for_constraint(
+                constraint_name(exc), operation="update"
+            )["message"],
+            details_for_constraint(constraint_name(exc), operation="update"),
+        ) from exc
     session.commit()
     session.refresh(obj)
     return obj
@@ -321,51 +387,10 @@ def delete_item(session: Session, url: str, item_id: int) -> None:
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="delete") from exc
-    session.commit()
-
-
-# ---------------------------------------------------------------------------
-# Разбор ошибок БД
-# ---------------------------------------------------------------------------
-
-
-def _constraint_name(exc: IntegrityError) -> str:
-    """Извлекает имя ограничения из текста ошибки psycopg."""
-    orig = getattr(exc, "orig", None)
-    diag = getattr(orig, "diag", None)
-    if diag is not None and getattr(diag, "constraint_name", None):
-        return diag.constraint_name
-    return ""
-
-
-def _translate_integrity(exc: IntegrityError, *, operation: str) -> RefError:
-    """Переводит IntegrityError в доменное исключение по имени ограничения.
-
-    details содержит только constraint — недокументированное operation
-    убрано (REG-REPORT-001, Q13). Конфликт UNIQUE в штатном потоке
-    ловится в _check_unique с полными unique+values; сюда попадают
-    только гонки, для которых constraint — достаточная информация.
-    """
-    name = _constraint_name(exc)
-    detail = {"constraint": name}
-
-    if name.startswith("uq_"):
-        return RefDuplicateError("Запись с такими значениями уже существует", detail)
-
-    if name.startswith("fk_"):
-        if operation == "delete":
-            return RefInUseError(
-                "Запись используется другими данными и не может быть удалена", detail
-            )
-        return RefFKError("Ссылка на несуществующую запись", detail)
-
-    if name.startswith("ck_"):
-        return RefValidationError(
-            "Нарушено ограничение на значение поля", detail
+        details = details_for_constraint(
+            constraint_name(exc), operation="delete"
         )
-
-    if name.startswith("pk_"):
-        return RefDuplicateError("Запись с таким идентификатором уже существует", detail)
-
-    return RefError("Нарушение целостности данных", detail)
+        if details["code"] == "in_use":
+            raise RefInUseError(details["message"], details) from exc
+        raise RefFKError(details["message"], details) from exc
+    session.commit()

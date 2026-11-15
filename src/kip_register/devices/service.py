@@ -11,17 +11,23 @@ project_standard_id) null не принимают.
 
 История переопределений (device_override_history) — отдельная задача;
 здесь «отслеживаемо» выполняется частично через updated_by/updated_at.
+
+Ошибки БД (CORE-TASK-005): системные имена ограничений не попадают
+в API — db.errors переводит их в code/message. Race-ветка 409 (tag)
+возвращает unique + values, как штатная проверка. ref для
+project_standard_id — kebab-case ("project-standard"), как у справочников.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import UniqueConstraint, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from kip_register.db.device import Device
+from kip_register.db.errors import constraint_name, details_for_constraint
 from kip_register.db.standard import ProjectStandard
 from kip_register.refs.exceptions import (
     RefDuplicateError,
@@ -35,6 +41,7 @@ from kip_register.refs.registry import REFS_BY_URL
 
 DEFAULT_USER = "system"
 MAX_LIMIT = 10000
+MAX_INTEGER_ID = 2_147_483_647
 
 
 @dataclass(frozen=True)
@@ -45,8 +52,8 @@ class FieldSpec:
     kind: str  # "str" | "int" | "numeric" | "fk"
     required: bool = False
     max_length: int | None = None
-    ref: str | None = None  # URL справочника или имя таблицы для FK
-    fk_model: type | None = None  # явная модель для FK вне справочников
+    ref: str | None = None
+    fk_model: type | None = None
     inherited: bool = False
 
 
@@ -57,7 +64,7 @@ DEVICE_FIELDS: tuple[FieldSpec, ...] = (
         "fk",
         required=True,
         fk_model=ProjectStandard,
-        ref="project_standard",
+        ref="project-standard",
     ),
     # Наследуемые (9)
     FieldSpec("ip_rating_id", "fk", ref="ip-rating", inherited=True),
@@ -71,9 +78,7 @@ DEVICE_FIELDS: tuple[FieldSpec, ...] = (
         ref="process-connection-type",
         inherited=True,
     ),
-    FieldSpec(
-        "process_connection_size", "str", max_length=100, inherited=True
-    ),
+    FieldSpec("process_connection_size", "str", max_length=100, inherited=True),
     FieldSpec(
         "cable_entry_type_id", "fk", ref="cable-entry-type", inherited=True
     ),
@@ -131,9 +136,7 @@ def _load_standard(session: Session, standard_id: int) -> ProjectStandard:
     """Загружает проектный стандарт или 404."""
     standard = session.get(ProjectStandard, standard_id)
     if standard is None:
-        raise RefNotFound(
-            f"Проектный стандарт #{standard_id} не найден"
-        )
+        raise RefNotFound(f"Проектный стандарт #{standard_id} не найден")
     return standard
 
 
@@ -183,7 +186,7 @@ def get_item(session: Session, item_id: int) -> dict:
 
 def _get_device(session: Session, item_id: int) -> Device:
     """Загружает модель прибора или 404 (с guard диапазона INTEGER)."""
-    if item_id < 1 or item_id > 2_147_483_647:
+    if item_id < 1 or item_id > MAX_INTEGER_ID:
         raise RefNotFound(f"Прибор #{item_id} не найден")
     device = session.get(Device, item_id)
     if device is None:
@@ -196,9 +199,7 @@ def _get_device(session: Session, item_id: int) -> Device:
 # ---------------------------------------------------------------------------
 
 
-def _validate_payload(
-    session: Session, data: dict, *, partial: bool
-) -> dict:
+def _validate_payload(session: Session, data: dict, *, partial: bool) -> dict:
     """Проверяет входные данные, возвращает очищенный словарь полей."""
     if not isinstance(data, dict):
         raise RefValidationError("Тело запроса должно быть JSON-объектом")
@@ -316,6 +317,51 @@ def _check_tag_unique(
 
 
 # ---------------------------------------------------------------------------
+# Race-ветка 409: разбор IntegrityError по uq_
+# ---------------------------------------------------------------------------
+
+
+def _unique_fields_for(model, name: str) -> tuple[str, ...] | None:
+    """Поля UNIQUE-группы по имени ограничения в модели."""
+    for constraint in model.__table__.constraints:
+        if isinstance(constraint, UniqueConstraint) and constraint.name == name:
+            return tuple(col.name for col in constraint.columns)
+    return None
+
+
+def _race_duplicate(
+    exc: IntegrityError, model, *, values: dict
+) -> RefDuplicateError | None:
+    """Формирует RefDuplicateError для race-ветки 409 (uq_*)."""
+    name = constraint_name(exc)
+    if not name.startswith("uq_"):
+        return None
+    fields = _unique_fields_for(model, name)
+    if not fields:
+        return None
+    group_values = {f: values.get(f) for f in fields}
+    return RefDuplicateError(
+        f"Запись с такими значениями уже существует: "
+        f"{', '.join(f'{c}={group_values[c]!r}' for c in fields)}",
+        {"unique": list(fields), "values": group_values},
+    )
+
+
+def _integrity_exception(exc: IntegrityError, *, operation: str) -> RefError:
+    """Доменное исключение для не-uq_ IntegrityError по code."""
+    name = constraint_name(exc)
+    details = details_for_constraint(name, operation=operation)
+    code = details["code"]
+    if code == "in_use":
+        return RefInUseError(details["message"], details)
+    if code == "reference_error":
+        return RefFKError(details["message"], details)
+    if code == "duplicate_id":
+        return RefDuplicateError(details["message"], details)
+    return RefValidationError(details["message"], details)
+
+
+# ---------------------------------------------------------------------------
 # Запись
 # ---------------------------------------------------------------------------
 
@@ -338,7 +384,10 @@ def create_item(
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="insert") from exc
+        race = _race_duplicate(exc, Device, values=cleaned)
+        if race is not None:
+            raise race from exc
+        raise _integrity_exception(exc, operation="insert") from exc
     session.commit()
     session.refresh(device)
 
@@ -362,6 +411,11 @@ def update_item(
     if "tag" in cleaned:
         _check_tag_unique(session, cleaned["tag"], exclude_id=device.id)
 
+    # Снимок для race-ветки: переданные + текущие.
+    snapshot = {
+        f.name: cleaned.get(f.name, getattr(device, f.name)) for f in DEVICE_FIELDS
+    }
+
     for name, value in cleaned.items():
         setattr(device, name, value)
     device.updated_by = user
@@ -370,7 +424,10 @@ def update_item(
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="update") from exc
+        race = _race_duplicate(exc, Device, values=snapshot)
+        if race is not None:
+            raise race from exc
+        raise _integrity_exception(exc, operation="update") from exc
     session.commit()
     session.refresh(device)
 
@@ -386,45 +443,5 @@ def delete_item(session: Session, item_id: int) -> None:
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise _translate_integrity(exc, operation="delete") from exc
+        raise _integrity_exception(exc, operation="delete") from exc
     session.commit()
-
-
-# ---------------------------------------------------------------------------
-# Разбор ошибок БД
-# ---------------------------------------------------------------------------
-
-
-def _constraint_name(exc: IntegrityError) -> str:
-    """Извлекает имя ограничения из текста ошибки psycopg."""
-    orig = getattr(exc, "orig", None)
-    diag = getattr(orig, "diag", None)
-    if diag is not None and getattr(diag, "constraint_name", None):
-        return diag.constraint_name
-    return ""
-
-
-def _translate_integrity(exc: IntegrityError, *, operation: str) -> RefError:
-    """Переводит IntegrityError в доменное исключение."""
-    name = _constraint_name(exc)
-    detail = {"constraint": name}
-
-    if name.startswith("uq_"):
-        return RefDuplicateError("Запись с такими значениями уже существует", detail)
-
-    if name.startswith("fk_"):
-        if operation == "delete":
-            return RefInUseError(
-                "Запись используется другими данными и не может быть удалена", detail
-            )
-        return RefFKError("Ссылка на несуществующую запись", detail)
-
-    if name.startswith("ck_"):
-        return RefValidationError(
-            "Нарушено ограничение на значение поля", detail
-        )
-
-    if name.startswith("pk_"):
-        return RefDuplicateError("Запись с таким идентификатором уже существует", detail)
-
-    return RefError("Нарушение целостности данных", detail)

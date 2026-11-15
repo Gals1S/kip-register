@@ -1,4 +1,4 @@
-"""Тесты обработки ошибок CRUD справочников.
+﻿"""Тесты обработки ошибок CRUD справочников.
 
 Проверяют ветки api/errors.py и refs/service.py:
 400 — валидация, FK, CHECK, неизвестный справочник/поле;
@@ -131,8 +131,8 @@ class TestCheck:
         )
         assert response.status_code == 400
         body = response.get_json()
-        assert "ограничение" in body["error"]
-        assert body["details"]["constraint"].startswith("ck_")
+        assert body["details"]["code"] == "value_error"
+        assert "message" in body["details"]
 
 
 class TestDeleteInUse:
@@ -152,7 +152,7 @@ class TestDeleteInUse:
         assert response.status_code == 409
         body = response.get_json()
         assert "используется" in body["error"]
-        assert body["details"]["constraint"].startswith("fk_")
+        assert body["details"]["code"] == "in_use"
 
 
 class TestNotFound:

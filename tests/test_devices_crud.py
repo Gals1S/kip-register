@@ -1,4 +1,4 @@
-"""Тесты CRUD и ошибок приборов Register."""
+﻿"""Тесты CRUD и ошибок приборов Register."""
 
 import pytest
 
@@ -239,8 +239,8 @@ class TestCheck:
         )
         assert response.status_code == 400
         body = response.get_json()
-        assert "ограничение" in body["error"]
-        assert body["details"]["constraint"].startswith("ck_")
+        assert body["details"]["code"] == "range_error"
+        assert "message" in body["details"]
 
     def test_range_only_max(self, client, standard):
         """Только range_max, range_min NULL — CHECK пропускает."""
