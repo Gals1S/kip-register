@@ -137,7 +137,8 @@
 | 400 | Строка: не строка / пустая / длиннее max_length | `field` |
 | 400 | Целое: не int или bool | `field` |
 | 400 | Число (numeric): не int/float/Decimal или bool | `field` |
-| 400 | FK: не int/bool или запись не найдена | `field`, `ref` (kebab-case), `id` |
+| 400 | Поле FK: не int или bool | `field` |
+| 400 | Поле FK: запись не найдена | `field`, `ref` (kebab-case), `id` |
 | 400 | CHECK `range_max >= range_min` | `code`: `range_error`, `message` |
 | 400 | PUT без полей | — |
 | 400 | `limit`/`offset` не целые или вне диапазона | `field` |
