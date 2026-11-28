@@ -1,9 +1,7 @@
 # REG-RSH-001: Выбор технологического стека для утилиты Register
 
 **Проект:** KIP_Register
-**Задание:** REG-RSH-REQUEST-001-tech-stack.md
 **Дата:** 09.11.2026
-**Контракт:** KIP_Core v1.1
 
 ---
 

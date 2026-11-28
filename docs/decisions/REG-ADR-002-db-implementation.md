@@ -1,12 +1,8 @@
 # REG-ADR-002: Реализация модели данных Register в PostgreSQL
 
 **Проект:** KIP_Register
-**Статус:** см. docs/decisions/REG-ADR-REGISTRY.md
 **Дата:** 10.11.2026
-**Связанное задание:** `CORE-TASK-002-register-db-design.md`
-**Основание:** `docs/research/REG-RSH-002-model-variants.md`
-**Связанное решение:** `REG-ADR-001` (стек)
-**Контракт:** KIP_Core v1.1
+**Класс:** A (append-only)
 
 ---
 
@@ -90,11 +86,3 @@
 | **Поля аудита без истории** | Теряется предыдущее значение переопределения — не выполняется требование Core об отслеживаемости. |
 | **Универсальный журнал изменений** | Слабее типизация, сложнее читать и фильтровать, требует триггеров или обвязки вне ORM. |
 | **Temporal-подход** | В PostgreSQL нет нативных system-versioned таблиц; нужны расширения или триггеры; для масштаба Register избыточно и плохо ложится на SQLAlchemy/Alembic. |
-
-## 6. Ссылки
-
-- Исследование: `docs/research/REG-RSH-002-model-variants.md`.
-- Стек: `REG-ADR-001-tech-stack.md`.
-- Задание: `CORE-TASK-002-register-db-design.md`.
-- Модель данных: `CORE-ARCH-data-model.md` (Core v1.1).
-- Контракт: `SPECIFICATION.md` Core v1.1.

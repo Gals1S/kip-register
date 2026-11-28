@@ -114,7 +114,7 @@
 |---|---|---|
 | `id` | PK | — |
 | `tag` | text | NOT NULL, уникален в проекте |
-| `project_standard_id` | FK → `project_standard` | NOT NULL |
+| project_standard_id | FK → project_standard | nullable; NULL — прибор создан как черновик, стандарт будет назначен позже|
 | `ip_rating_id` | FK → `ref_ip_rating` | nullable; NULL — из стандарта |
 | `ex_marking_id` | FK → `ref_ex_marking` | nullable; NULL — из стандарта |
 | `climate_rating_id` | FK → `ref_climate_rating` | nullable; NULL — из стандарта |

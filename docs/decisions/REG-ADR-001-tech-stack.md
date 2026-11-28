@@ -1,11 +1,8 @@
 # REG-ADR-001: Технологический стек Register
 
 **Проект:** KIP_Register
-**Статус:** см. docs/decisions/REG-ADR-REGISTRY.md
 **Дата:** 09.11.2026
-**Связанное задание:** `CORE-TASK-002-register-db-design.md`
-**Основание:** `docs/research/REG-RSH-001-tech-stack-register.md`
-**Контракт:** KIP_Core v1.1
+**Класс:** A (append-only)
 
 ---
 
@@ -53,10 +50,3 @@ Register — локальное веб-приложение учёта КИПи�
 | **Python + FastAPI** | Допустим, но асинхронность не даёт выигрыша при 10 пользователях и добавляет сложность. |
 | **C# + ASP.NET Core** | Проходит ограничения, но требует .NET-экосистемы, выше порог входа и объём сопровождения; проигрывает по простоте разработки. |
 | **Node.js + Express/Fastify** | Портативность достижима, но экосистема ORM/миграций для сложной модели менее зрелая; выигрыш в производительности для 10 пользователей незначим. |
-
-## 6. Ссылки
-
-- Исследование: `docs/research/REG-RSH-001-tech-stack-register.md`.
-- Задание: `CORE-TASK-002-register-db-design.md`.
-- Контракт: `SPECIFICATION.md` Core v1.1.
-- Модель данных: `CORE-ARCH-data-model.md`.
