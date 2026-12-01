@@ -1,17 +1,17 @@
 """Сервис сигналов Register (GET/PUT, без POST/DELETE).
 
-Сигнал жёстко привязан к прибору и его стандарту (CORE-ADR-014):
-создаётся/удаляется только при пересоздании по шаблону стандарта
+Сигнал жёстко привязан к прибору и его модели (CORE-ADR-014):
+создаётся/удаляется только при назначении или смене модели прибора
 (devices/service.py). Здесь — чтение списка с наследованием от
-project_standard_signal и редактирование переопределяемых полей.
+ref_device_model_signal и редактирование переопределяемых полей.
 
-Наследуемые поля: electrical_implementation_id, setpoint_level_id,
-setpoint_value — NULL в сигнале = «из стандарта». control_system_id
-не наследуется (nullable, заполняется вручную).
+Наследуемое поле: electrical_implementation_id — NULL в сигнале = «из шаблона модели».
+Уставки (setpoint_level_id, setpoint_value) — НЕ наследуются, NULL = не заполнено.
+control_system_id — НЕ наследуется, NULL = не заполнено.
+target_cabinet_id — НЕ наследуется, NULL = черновик.
 
 PUT: изменяемые поля — electrical_implementation_id, setpoint_level_id,
-setpoint_value, control_system_id. position и device_id неизменяемы —
-попадают в unknown (400). updated_at выставляется явно (no-op PUT).
+setpoint_value, control_system_id, target_cabinet_id. position и device_id неизменяемы.
 """
 
 from dataclasses import dataclass
@@ -23,8 +23,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from kip_register.db.device import Device
+from kip_register.db.model_signal import RefDeviceModelSignal
 from kip_register.db.signal import Signal
-from kip_register.db.standard import ProjectStandardSignal
 from kip_register.refs.exceptions import (
     RefError,
     RefFKError,
@@ -36,11 +36,9 @@ from kip_register.refs.registry import REFS_BY_URL
 DEFAULT_USER = "system"
 MAX_INTEGER_ID = 2_147_483_647
 
-# Наследуемые от project_standard_signal поля.
+# Наследуемое от ref_device_model_signal поле.
 INHERITED_FIELDS: tuple[str, ...] = (
     "electrical_implementation_id",
-    "setpoint_level_id",
-    "setpoint_value",
 )
 
 # Изменяемые через PUT (порядок = порядок проверок).
@@ -49,8 +47,8 @@ EDITABLE_FIELDS: tuple[str, ...] = (
     "setpoint_level_id",
     "setpoint_value",
     "control_system_id",
+    "target_cabinet_id",
 )
-
 
 @dataclass(frozen=True)
 class FieldSpec:
@@ -60,29 +58,27 @@ class FieldSpec:
     kind: str  # "int" | "numeric" | "fk"
     ref: str | None = None  # URL справочника для FK
 
-
 EDITABLE_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("electrical_implementation_id", "fk", ref="electrical-implementation"),
     FieldSpec("setpoint_level_id", "fk", ref="setpoint-level"),
     FieldSpec("setpoint_value", "numeric"),
     FieldSpec("control_system_id", "fk", ref="control-system"),
+    FieldSpec("target_cabinet_id", "fk", ref="cabinet"),
 )
 
 SPECS_BY_NAME: dict[str, FieldSpec] = {s.name: s for s in EDITABLE_SPECS}
-
 
 # ---------------------------------------------------------------------------
 # Сериализация
 # ---------------------------------------------------------------------------
 
-
 def signal_to_dict(
-    signal: Signal, template: ProjectStandardSignal | None
+    signal: Signal, template: RefDeviceModelSignal | None
 ) -> dict:
     """Сериализует сигнал: эффективные значения + overrides.
 
-    template — project_standard_signal того же position в стандарте
-    прибора (None — если шаблон не найден; тогда наследовать нечего).
+    template — ref_device_model_signal того же position в модели прибора
+    (None — если шаблон не найден; тогда наследовать нечего).
     """
     result = {col.name: getattr(signal, col.name) for col in signal.__table__.columns}
 
@@ -97,7 +93,6 @@ def signal_to_dict(
     result["overrides"] = overrides
     return result
 
-
 def _get_signal(session: Session, signal_id: int) -> Signal:
     """Загружает сигнал или 404 (с guard диапазона INTEGER)."""
     if signal_id < 1 or signal_id > MAX_INTEGER_ID:
@@ -106,7 +101,6 @@ def _get_signal(session: Session, signal_id: int) -> Signal:
     if signal is None:
         raise RefNotFound(f"Сигнал #{signal_id} не найден")
     return signal
-
 
 def _get_device(session: Session, device_id: int) -> Device:
     """Загружает прибор или 404 (с guard диапазона INTEGER)."""
@@ -117,37 +111,33 @@ def _get_device(session: Session, device_id: int) -> Device:
         raise RefNotFound(f"Прибор #{device_id} не найден")
     return device
 
-
 def _templates_by_position(
     session: Session, device: Device
-) -> dict[str, ProjectStandardSignal]:
-    """Шаблоны сигналов стандарта прибора по position.
+) -> dict[str, RefDeviceModelSignal]:
+    """Шаблоны сигналов модели прибора по position.
 
-    Пустой словарь — у прибора нет стандарта (черновик) или у стандарта
-    нет состава.
+    Пустой словарь — у прибора нет модели (черновик) или у модели
+    нет состава сигналов.
     """
-    if device.project_standard_id is None:
+    if device.ref_device_model_id is None:
         return {}
     templates = session.scalars(
-        select(ProjectStandardSignal).where(
-            ProjectStandardSignal.project_standard_id
-            == device.project_standard_id
+        select(RefDeviceModelSignal).where(
+            RefDeviceModelSignal.ref_device_model_id == device.ref_device_model_id
         )
     ).all()
     return {t.position: t for t in templates}
 
-
 # ---------------------------------------------------------------------------
 # Чтение
 # ---------------------------------------------------------------------------
-
 
 def list_for_device(
     session: Session, device_id: int
 ) -> tuple[list[dict], int]:
     """Список сигналов прибора с эффективными значениями.
 
-    Нет стандарта (черновик) — items = [], total = 0.
+    Нет модели (черновик) — items = [], total = 0.
     """
     device = _get_device(session, device_id)
     templates = _templates_by_position(session, device)
@@ -162,7 +152,6 @@ def list_for_device(
     items = [signal_to_dict(s, templates.get(s.position)) for s in signals]
     return items, len(items)
 
-
 def get_item(session: Session, signal_id: int) -> dict:
     """Один сигнал по id с эффективными значениями."""
     signal = _get_signal(session, signal_id)
@@ -170,17 +159,15 @@ def get_item(session: Session, signal_id: int) -> dict:
     templates = _templates_by_position(session, device) if device else {}
     return signal_to_dict(signal, templates.get(signal.position))
 
-
 # ---------------------------------------------------------------------------
 # Валидация
 # ---------------------------------------------------------------------------
-
 
 def _validate_payload(session: Session, data: dict) -> dict:
     """Проверяет тело PUT; возвращает очищенный словарь изменяемых полей.
 
     position, device_id и любые другие поля — unknown (400):
-    позиция задаётся стандартом и на уровне 3 не меняется.
+    позиция задаётся шаблоном модели и на приборе не меняется.
     """
     if not isinstance(data, dict):
         raise RefValidationError("Тело запроса должно быть JSON-объектом")
@@ -203,7 +190,6 @@ def _validate_payload(session: Session, data: dict) -> dict:
         cleaned[spec.name] = _validate_value(session, spec, value)
 
     return cleaned
-
 
 def _validate_value(session: Session, spec: FieldSpec, value) -> object:
     """Проверяет значение одного поля."""
@@ -232,18 +218,16 @@ def _validate_value(session: Session, spec: FieldSpec, value) -> object:
 
     raise RefError(f"Неизвестный тип поля: {spec.kind}")
 
-
 # ---------------------------------------------------------------------------
 # Запись
 # ---------------------------------------------------------------------------
-
 
 def update_item(
     session: Session, signal_id: int, data: dict, user: str = DEFAULT_USER
 ) -> dict:
     """Обновляет переопределяемые поля сигнала.
 
-    null — сброс override (для наследуемых) или NULL (control_system).
+    null — сброс override (для electrical_implementation_id) или NULL (остальные).
     position/device_id — unknown (400). updated_at выставляется явно.
     """
     signal = _get_signal(session, signal_id)

@@ -1,4 +1,4 @@
-"""Справочники Register (18 таблиц, см. REG-ARCH-db.md, раздел 3).
+"""Справочники Register (Библиотека), см. REG-ARCH-db.md, раздел 4.
 
 Справочники — отдельный ссылочный слой. Модель проекта ссылается
 на них, не копируя. Стандартизованные коды — в справочниках;
@@ -8,7 +8,7 @@
 последнего изменения, полная история для справочников не ведётся.
 """
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kip_register.db.base import Base
@@ -34,11 +34,15 @@ class RefManufacturer(Base, AuditMixin):
 
 
 class RefDeviceModel(Base, AuditMixin):
-    """Модели приборов: название, тип, производитель."""
+    """Модели приборов: название, тип, производитель, заводские характеристики (§4.1)."""
 
     __tablename__ = "ref_device_model"
     __table_args__ = (
         UniqueConstraint("name", "manufacturer_id", name="uq_model_name_manufacturer"),
+        CheckConstraint(
+            "cable_entry_count IS NULL OR cable_entry_count > 0",
+            name="cable_entry_count_positive",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -49,6 +53,33 @@ class RefDeviceModel(Base, AuditMixin):
     manufacturer_id: Mapped[int] = mapped_column(
         ForeignKey("ref_manufacturer.id"), nullable=False
     )
+
+    # Заводские характеристики (§4.1): все nullable — NULL = не указано в каталоге.
+    ip_rating_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ip_rating.id"), nullable=True
+    )
+    ex_marking_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ex_marking.id"), nullable=True
+    )
+    climate_rating_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_climate_rating.id"), nullable=True
+    )
+    wetted_material_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_wetted_material.id"), nullable=True
+    )
+    body_material_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_body_material.id"), nullable=True
+    )
+    process_connection_type_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_process_connection_type.id"), nullable=True
+    )
+    process_connection_size: Mapped[str | None] = mapped_column(
+        String(20), nullable=True
+    )
+    cable_entry_type_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_cable_entry_type.id"), nullable=True
+    )
+    cable_entry_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class RefElectricalImplementation(Base, AuditMixin):
@@ -64,7 +95,7 @@ class RefElectricalImplementation(Base, AuditMixin):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     core_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
@@ -92,7 +123,7 @@ class RefExMarking(Base, AuditMixin):
     __tablename__ = "ref_ex_marking"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    code: Mapped[str] = mapped_column(String(30), nullable=False, unique=True)
 
 
 class RefClimateRating(Base, AuditMixin):
@@ -101,7 +132,7 @@ class RefClimateRating(Base, AuditMixin):
     __tablename__ = "ref_climate_rating"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
+    code: Mapped[str] = mapped_column(String(10), nullable=False, unique=True)
 
 
 class RefWettedMaterial(Base, AuditMixin):
@@ -149,23 +180,6 @@ class RefUnit(Base, AuditMixin):
     name: Mapped[str] = mapped_column(String(50), nullable=False, unique=True)
 
 
-class RefDocument(Base, AuditMixin):
-    """Документы проекта: тип, номер, ревизия, наименование."""
-
-    __tablename__ = "ref_document"
-    __table_args__ = (
-        UniqueConstraint(
-            "doc_type", "number", "revision", name="uq_document_type_number_revision"
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    doc_type: Mapped[str] = mapped_column(String(100), nullable=False)
-    number: Mapped[str] = mapped_column(String(100), nullable=False)
-    revision: Mapped[str] = mapped_column(String(50), nullable=False)
-    name: Mapped[str] = mapped_column(String(500), nullable=False)
-
-
 class RefPurchaseStatus(Base, AuditMixin):
     """Статусы закупки."""
 
@@ -184,30 +198,73 @@ class RefControlSystem(Base, AuditMixin):
     name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
 
 
-class RefRoom(Base, AuditMixin):
-    """Помещения: номер, наименование, палуба, строительный район.
-
-    Палуба и строительный район — атрибуты помещения. Вводятся один
-    раз при создании записи помещения; отдельно не вводятся.
-    """
-
-    __tablename__ = "ref_room"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    number: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    deck: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    construction_area: Mapped[str | None] = mapped_column(String(100), nullable=True)
-
-
 class RefMountingType(Base, AuditMixin):
-    """Типы монтажа (фланец, кронштейн, стойка, трубопровод, стена, встроенный).
-
-    Состав — данные проекта, не контракт; пополняется ответственным
-    за проект.
-    """
+    """Типы монтажа (фланец, кронштейн, стойка, трубопровод, стена, встроенный)."""
 
     __tablename__ = "ref_mounting_type"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+
+
+class RefDocumentType(Base, AuditMixin):
+    """Типы документов: Схема соединений, Опросный лист и т.п. (§7.8)."""
+
+    __tablename__ = "ref_document_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+
+
+class RefCableMark(Base, AuditMixin):
+    """Марки кабелей с заводскими характеристиками (§4, §7.9)."""
+
+    __tablename__ = "ref_cable_mark"
+    __table_args__ = (
+        CheckConstraint("core_count > 0", name="cable_core_count_positive"),
+        CheckConstraint("core_section > 0", name="cable_core_section_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    core_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    core_section: Mapped[float] = mapped_column(nullable=False)
+    shield: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    armor: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class RefCabinetType(Base, AuditMixin):
+    """Типы шкафов с заводскими значениями по умолчанию (§4.2)."""
+
+    __tablename__ = "ref_cabinet_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    
+    # Заводские значения по умолчанию (§4.2): все nullable.
+    default_control_system_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_control_system.id"), nullable=True
+    )
+    default_ip_rating_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ip_rating.id"), nullable=True
+    )
+    default_ex_marking_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ex_marking.id"), nullable=True
+    )
+
+
+class RefJunctionBoxType(Base, AuditMixin):
+    """Типы коробок с заводскими значениями по умолчанию (§4.2)."""
+
+    __tablename__ = "ref_junction_box_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
+    
+    # Заводские значения по умолчанию (§4.2): все nullable.
+    default_ip_rating_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ip_rating.id"), nullable=True
+    )
+    default_ex_marking_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ref_ex_marking.id"), nullable=True
+    )
