@@ -13,6 +13,7 @@
 - `https://raw.githubusercontent.com/Gals1S/kip-core/main/CORE-CHAT-RULES.md` — общие правила работы чатов экосистемы.
 - `https://raw.githubusercontent.com/Gals1S/kip-core/main/CORE-ARCH-data-model.md` — актуальная модель данных (источник истины).
 - `https://raw.githubusercontent.com/Gals1S/kip-core/main/CORE-SPEC.md` — контракт экосистемы.
+Если инструменты `web_extractor` и `web_search` не сработал сообщите Арбитру, других действий не выполняйте.
 
 ## 1.1. Репозиторий Register и основные документы
 Репозиторий Register: `https://github.com/Gals1S/kip-register` (публичный).

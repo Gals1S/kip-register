@@ -1,9 +1,7 @@
 # REG-CONTRACT: API сигналов Register
 
 **Проект:** KIP_Register
-**Версия контракта Core:** KIP_Core v1.1
-**Дата:** 15.11.2026
-**Задание:** `CORE-TASK-006-signals-crud.md`
+**Дата:** 01.12.2026
 **Назначение:** карта контрактов для независимого Black-box тестирования API сигналов.
 
 > Документ описывает внешнее поведение API: эндпоинты, форматы, коды ошибок.
@@ -24,45 +22,50 @@
 | GET | `/api/devices/<device_id>/signals` | список сигналов прибора | 200 |
 | PUT | `/api/signals/<signal_id>` | обновление сигнала | 200 |
 
-**POST и DELETE отсутствуют** (CORE-ADR-014): сигналы создаются и удаляются только автоматически при назначении/смене/сбросе стандарта прибора (`PUT /api/devices/<id>`, см. `REG-CONTRACT-devices.md`, раздел 5). Запрос `POST /api/signals` или `DELETE /api/signals/<id>` → 404/405 (маршрут не определён).
+**POST и DELETE отсутствуют**: сигналы создаются и удаляются только автоматически при назначении/смене/сбросе модели прибора (`POST /api/devices/<id>/change-model`, см. `REG-CONTRACT-devices.md`). Запрос `POST /api/signals` или `DELETE /api/signals/<id>` → 404/405 (маршрут не определён).
 
 ## 3. Наследование значений
 
-Сигнал — часть прибора. Позиция (`AI1`, `AO1`, `DI1`, `DO1`…) задаётся составом проектного стандарта (`project_standard_signal`) и на уровне 3 не меняется.
+Сигнал — часть прибора. Позиция (`AI1`, `AO1`, `DI1`, `DO1`…) задаётся библиотечным шаблоном модели (`ref_device_model_signal`) и на уровне прибора не меняется.
 
-**Три поля наследуются** из `project_standard_signal` того же `position`:
-
-`electrical_implementation_id`, `setpoint_level_id`, `setpoint_value`.
+**Одно поле наследуется** из шаблона модели того же `position`:
+`electrical_implementation_id`.
 
 **Правило:**
-- В `signal` поле `NULL` → эффективное значение из шаблона.
+- В `signal` поле `NULL` → эффективное значение берётся из шаблона модели.
 - В `signal` поле заполнено → это переопределение (override).
 - Если и в шаблоне `NULL` → эффективное `NULL`.
 
-**`control_system_id` не наследуется.** Всегда `NULL` при автосоздании (CORE-ADR-014: «угадывать подсистему запрещено»), заполняется вручную через `PUT /api/signals/<id>`.
+**Уставки (`setpoint_level_id`, `setpoint_value`) НЕ наследуются.** Они являются ручным вводом инженера. `NULL` означает, что значение не заполнено.
+
+**`control_system_id` и `target_cabinet_id` НЕ наследуются.** Всегда `NULL` при автосоздании, заполняются вручную через `PUT`. 
+- `target_cabinet_id = NULL` означает, что сигнал является черновиком и не привязан к шкафу назначения для трассировки.
+- `control_system_id = NULL` означает, что система управления не назначена.
 
 **Ответ GET/PUT — эффективные значения в основных полях + `overrides`:**
 
 ```json
 {
   "id": 1,
-  "device_id": 5,
+  "project_id": 5,
+  "device_id": 10,
   "position": "AI1",
   "electrical_implementation_id": 3,
-  "setpoint_level_id": 2,
-  "setpoint_value": 50,
+  "setpoint_level_id": null,
+  "setpoint_value": null,
+  "target_cabinet_id": null,
   "control_system_id": null,
-  "overrides": [],
+  "overrides": ["electrical_implementation_id"],
   "created_by": "system",
-  "created_at": "...",
+  "created_at": "2026-12-01T18:00:00.123456+00:00",
   "updated_by": "system",
-  "updated_at": "..."
+  "updated_at": "2026-12-01T18:00:00.123456+00:00"
 }
 ```
 
 - `electrical_implementation_id = 3` — эффективное (override или из шаблона).
-- `overrides` — список наследуемых полей, переопределённых в сигнале. Пустой — все из шаблона (или все NULL, если шаблон без значений).
-- `control_system_id` в `overrides` **не попадает** (не наследуется).
+- `overrides` — список наследуемых полей, переопределённых в сигнале. Пустой — значение из шаблона (или NULL, если в шаблоне не задано).
+- `setpoint_level_id`, `setpoint_value`, `target_cabinet_id`, `control_system_id` в `overrides` **не попадают** (не наследуются).
 
 ## 4. GET /api/devices/&lt;device_id&gt;/signals
 
@@ -72,8 +75,8 @@
 ```
 
 - `items` — список сигналов прибора, отсортированный по `position`. Каждый — полный объект сигнала с эффективными значениями + `overrides` + аудит.
-- Если у прибора **нет стандарта** (`project_standard_id = NULL`, черновик) — `items == []`, `total == 0`, код 200.
-- Если у стандарта **пустой состав** сигналов — `items == []`, `total == 0`, код 200.
+- Если у прибора **нет модели** (`ref_device_model_id = NULL`, черновик) — `items == []`, `total == 0`, код 200.
+- Если у модели **пустой состав** сигналов — `items == []`, `total == 0`, код 200.
 - Порядок по `position` (строковая сортировка: `AI1`, `AO1`, `DI1`…). Контракт порядок не гарантирует — см. раздел 7.2.
 
 **Ошибки:**
@@ -82,14 +85,16 @@
 
 ## 5. PUT /api/signals/&lt;signal_id&gt;
 
-**Тело:** JSON-объект. Изменяемые поля — только четыре:
+**Тело:** JSON-объект. Изменяемые поля — только пять:
 
-`electrical_implementation_id`, `setpoint_level_id`, `setpoint_value`, `control_system_id`.
+`electrical_implementation_id`, `setpoint_level_id`, `setpoint_value`, `control_system_id`, `target_cabinet_id`.
 
-- `position` и `device_id` **неизменяемы**: передача в теле → 400 «Неизвестные поля» (`details.fields`).
+- `position`, `device_id` и `project_id` **неизменяемы**: передача в теле → 400 «Неизвестные поля» (`details.fields`).
 - Любые другие поля (включая поля аудита) → 400 «Неизвестные поля».
-- `null` в изменяемом поле: для наследуемых (`electrical_implementation_id`, `setpoint_level_id`, `setpoint_value`) — **сброс override** (эффективное = из шаблона); для `control_system_id` — **NULL** (не назначена).
-- Значение — установить override (или назначить `control_system_id`).
+- `null` в изменяемом поле: 
+  - для `electrical_implementation_id` — **сброс override** (эффективное = из шаблона); 
+  - для `setpoint_level_id`, `setpoint_value`, `control_system_id`, `target_cabinet_id` — **NULL** (не заполнено / черновик).
+- Значение — установить override или назначить значение.
 - Пустой `{}` → 400, без `details`.
 - `updated_at` меняется, в том числе при PUT с идентичными значениями (no-op).
 
@@ -98,7 +103,7 @@
 **Ошибки:**
 - Сигнал не найден → **404**, JSON без `details`.
 - Нецелый `signal_id` в пути → **404**, JSON.
-- Неизвестное поле (`position`, `device_id`, аудит и др.) → **400**, `details.fields` — отсортированный список.
+- Неизвестное поле (`position`, `device_id`, `project_id`, аудит и др.) → **400**, `details.fields` — отсортированный список.
 - Отсутствует тело / не JSON-объект → **400**, без `details`.
 - FK: не int/bool → **400**, `details.field`; запись не найдена → **400**, `details.field`, `ref` (kebab-case), `id`.
 - `setpoint_value`: не int/float/Decimal или bool → **400**, `details.field`.
@@ -107,12 +112,12 @@
 
 `{"error": "текст", "details": {...}}` — `details` необязателен.
 
-Системные имена ограничений БД в ответах не используются (CORE-TASK-005, П.2).
+Системные имена ограничений БД в ответах не используются.
 
 | Код | Условие | `details` |
 |---|---|---|
 | 400 | Тело запроса не JSON-объект | — |
-| 400 | Неизвестное поле (`position`, `device_id`, аудит, прочее) | `fields`: полный отсортированный список |
+| 400 | Неизвестное поле (`position`, `device_id`, `project_id`, аудит, прочее) | `fields`: полный отсортированный список |
 | 400 | PUT без полей для обновления | — |
 | 400 | `setpoint_value`: не int/float/Decimal или bool | `field` |
 | 400 | Поле FK: не int или bool | `field` |
@@ -120,19 +125,19 @@
 | 404 | Сигнал / прибор не найден (включая `id` вне диапазона INTEGER) | — |
 | 404 | Нецелый id в пути (`abc`, `1.5`, `-1`) — не матчится роутером | — |
 
-**`ref` в ошибках FK** — kebab-case URL справочника: `"control-system"` для `control_system_id`, `"electrical-implementation"`, `"setpoint-level"`.
+**`ref` в ошибках FK** — kebab-case URL справочника или сущности: `"control-system"`, `"electrical-implementation"`, `"setpoint-level"`, `"cabinet"`.
 
-**Порядок проверок PUT:** сигнал существует (404) → неизвестные поля (400 `fields`) → единый проход по изменяемым полям в порядке раздела 5 (`null` допустим, тип/длина, FK) → пустой набор (400).
+**Порядок проверок PUT:** сигнал существует (404) → неизвестные поля (400 `fields`) → единый проход по изменяемым полям в порядке раздела 5 (`null` допустим, тип, FK) → пустой набор (400).
 
 ## 7. Пробелы в спецификации (закрытые и открытые)
 
 ### 7.1. Закрытые
 
-1. **`control_system_id` nullable при автосоздании.** NULL, заполняется вручную (CORE-ADR-014).
-2. **`position`/`device_id` неизменяемы.** Передача в PUT → 400 unknown (`details.fields`).
+1. **`control_system_id` и `target_cabinet_id` nullable при автосоздании.** NULL, заполняются вручную.
+2. **`position`/`device_id`/`project_id` неизменяемы.** Передача в PUT → 400 unknown (`details.fields`).
 3. **Формат списка `{items, total}`.** Единообразие с другими списками.
-4. **Нет стандарта у прибора** → `items == []`, `total == 0`, 200.
-5. **Наследование только трёх полей.** `control_system_id` не наследуется.
+4. **Нет модели у прибора (черновик)** → `items == []`, `total == 0`, 200.
+5. **Наследование только одного поля.** `electrical_implementation_id`. Уставки и шкаф не наследуются.
 6. **Формат дат.** ISO 8601 UTC.
 7. **Нецелый id в пути** → 404 JSON.
 
@@ -142,5 +147,5 @@
 2. **`overrides` для override, равного значению шаблона.** Всё равно override (входит в `overrides`).
 3. **Порядок `overrides`.** Фиксированный порядок определения полей. Проверять через `set`.
 4. **`setpoint_value` — `Decimal` в JSON.** Число (`float`), не строка. Точность float, тест на точность не писать.
-5. **Шаблон для позиции не найден.** Если у стандарта нет `project_standard_signal` для позиции сигнала (не должно случаться при автосоздании; возможно при ручном изменении стандарта) — эффективные значения остаются NULL, `overrides` — как в сигнале. Характеризационно.
+5. **Шаблон для позиции не найден.** Если у модели нет `ref_device_model_signal` для позиции сигнала — эффективные значения остаются NULL, `overrides` — как в сигнале. Характеризационно.
 6. **`POST`/`DELETE` сигналов.** Маршруты не определены → 404/405. Не тестировать как «запрещённую операцию», это отсутствие эндпоинта.

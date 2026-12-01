@@ -6,7 +6,7 @@
 
 Схема создаётся из метаданных моделей (Base.metadata.create_all):
 тесты CRUD проверяют код, а не миграции; схема та же, что в
-миграциях (модели — источник).
+миграциях (мados/models — источник).
 
 Между тестами — TRUNCATE ... RESTART IDENTITY CASCADE по всем
 таблицам, чтобы тесты не влияли друг на друга.
@@ -18,16 +18,18 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from kip_register.app import create_app
-from kip_register.db import refs
+from kip_register.db import refs  # noqa: F401
 from kip_register.db.base import Base
 from kip_register.db.models import (  # noqa: F401 — регистрирует таблицы
     Base as _ModelsBase,
 )
 from kip_register.db.session import create_session_factory
-from kip_register.db.standard import ProjectStandard
+from kip_register.db.project import Project
+from kip_register.db.room import Room
+from kip_register.db.document import Document
+from kip_register.db.model_signal import RefDeviceModelSignal
 
 TEST_DB_NAME = "kip_register_test"
-
 
 def _test_database_url() -> str:
     url = os.environ.get("REGISTER_TEST_DATABASE_URL")
@@ -41,7 +43,6 @@ def _test_database_url() -> str:
     head, _, _ = base.rpartition("/")
     return f"{head}/{TEST_DB_NAME}"
 
-
 @pytest.fixture(scope="session")
 def engine():
     """Движок тестовой БД; схема создаётся один раз."""
@@ -52,7 +53,6 @@ def engine():
     Base.metadata.drop_all(eng)
     eng.dispose()
 
-
 @pytest.fixture()
 def app(engine):
     """Flask-приложение на тестовой БД."""
@@ -60,12 +60,10 @@ def app(engine):
     application.config.update(TESTING=True)
     yield application
 
-
 @pytest.fixture()
 def client(app):
     """HTTP-клиент Flask."""
     return app.test_client()
-
 
 @pytest.fixture()
 def session(engine):
@@ -74,7 +72,6 @@ def session(engine):
     s = factory()
     yield s
     s.close()
-
 
 @pytest.fixture(autouse=True)
 def _clean_tables(engine):
@@ -86,18 +83,58 @@ def _clean_tables(engine):
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
     yield
 
+# ---------------------------------------------------------------------------
+# Фикстуры проекта и проектных сущностей
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def project(session) -> Project:
+    """Тестовый проект."""
+    proj = Project(code="TEST-01", name="Тестовый проект", tag_prefix="TST")
+    session.add(proj)
+    session.commit()
+    session.refresh(proj)
+    return proj
+
+@pytest.fixture()
+def room(session, project) -> Room:
+    """Тестовое помещение (проектная сущность)."""
+    r = Room(
+        project_id=project.id,
+        number="101",
+        name="Аппаратная",
+        required_ip_rating_id=None,
+    )
+    session.add(r)
+    session.commit()
+    session.refresh(r)
+    return r
+
+@pytest.fixture()
+def document(session, project, refs_set) -> Document:
+    """Тестовый документ (проектная сущность)."""
+    doc = Document(
+        project_id=project.id,
+        doc_type_id=refs_set["document-type"],
+        number="001",
+        revision="0",
+        name="Тестовый чертёж",
+    )
+    session.add(doc)
+    session.commit()
+    session.refresh(doc)
+    return doc
 
 # ---------------------------------------------------------------------------
-# Фикстуры справочников и проектного стандарта (для тестов приборов)
+# Фикстуры справочников (Библиотека)
 # ---------------------------------------------------------------------------
-
 
 @pytest.fixture()
 def refs_set(session) -> dict:
     """Создаёт по одной записи в каждом справочнике, нужном прибору.
 
     Возвращает словарь: url → id. Используется для заполнения
-    project_standard и device.
+    ref_device_model и других сущностей.
     """
     data: dict[str, int] = {}
 
@@ -124,81 +161,35 @@ def refs_set(session) -> dict:
     _add("cable-entry-type", name="M20")
     _add("unit", name="МПа")
     _add("purchase-status", name="Заказано")
-    _add("room", number="101", name="Аппаратная")
     _add("mounting-type", name="Кронштейн")
     _add("electrical-implementation", name="4-20 мА", core_count=2)
     _add("setpoint-level", code="HH")
     _add("control-system", name="РСУ")
-    _add("document", doc_type="Чертёж", number="001", revision="0", name="Чертёж")
+    _add("document-type", name="Чертёж")
+    _add("cable-mark", name="КВВГ", core_count=4, core_section=1.5, shield=True, armor=False)
 
     session.commit()
     return data
 
-
 @pytest.fixture()
-def standard(session, refs_set) -> ProjectStandard:
-    """Проектный стандарт с заполненными характеристиками."""
-    std = ProjectStandard(
-        device_model_id=refs_set["device-model"],
-        name="Стандарт 1",
-        ip_rating_id=refs_set["ip-rating"],
-        ex_marking_id=refs_set["ex-marking"],
-        climate_rating_id=refs_set["climate-rating"],
-        wetted_material_id=refs_set["wetted-material"],
-        body_material_id=refs_set["body-material"],
-        process_connection_type_id=refs_set["process-connection-type"],
-        process_connection_size="DN50",
-        cable_entry_type_id=refs_set["cable-entry-type"],
-        cable_entry_count=2,
-    )
-    session.add(std)
-    session.commit()
-    session.refresh(std)
-    return std
+def model_with_signals(session, refs_set) -> int:
+    """Модель прибора с библиотечным шаблоном сигналов (AI1, DI1).
 
-
-@pytest.fixture()
-def empty_standard(session, refs_set) -> ProjectStandard:
-    """Проектный стандарт со всеми NULL в характеристиках."""
-    std = ProjectStandard(
-        device_model_id=refs_set["device-model"],
-        name="Пустой стандарт",
-    )
-    session.add(std)
-    session.commit()
-    session.refresh(std)
-    return std
-
-@pytest.fixture()
-def standard_with_signals(session, refs_set) -> ProjectStandard:
-    """Проектный стандарт с составом сигналов (AI1, DI1).
-
-    Нужен для тестов автосоздания сигналов: у обычного standard
-    шаблонов нет, сигналы не создаются.
+    Возвращает ID модели (ref_device_model_id).
     """
-    from kip_register.db.standard import ProjectStandardSignal
-
-    std = ProjectStandard(
-        device_model_id=refs_set["device-model"],
-        name="Стандарт с сигналами",
-        ip_rating_id=refs_set["ip-rating"],
-    )
-    session.add(std)
-    session.flush()
-
+    model_id = refs_set["device-model"]
+    
     session.add_all([
-        ProjectStandardSignal(
-            project_standard_id=std.id,
+        RefDeviceModelSignal(
+            ref_device_model_id=model_id,
             position="AI1",
             electrical_implementation_id=refs_set["electrical-implementation"],
-            setpoint_level_id=refs_set["setpoint-level"],
-            setpoint_value=50,
         ),
-        ProjectStandardSignal(
-            project_standard_id=std.id,
+        RefDeviceModelSignal(
+            ref_device_model_id=model_id,
             position="DI1",
+            electrical_implementation_id=None,
         ),
     ])
     session.commit()
-    session.refresh(std)
-    return std
+    return model_id
