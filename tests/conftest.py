@@ -193,3 +193,40 @@ def model_with_signals(session, refs_set) -> int:
     ])
     session.commit()
     return model_id
+
+@pytest.fixture()
+def model(session, refs_set) -> int:
+    """Модель прибора с заполненными заводскими характеристиками."""
+    from kip_register.db.refs import RefDeviceModel
+    m = RefDeviceModel(
+        name="Модель с характеристиками",
+        device_type_id=refs_set["device-type"],
+        manufacturer_id=refs_set["manufacturer"],
+        ip_rating_id=refs_set["ip-rating"],
+        ex_marking_id=refs_set["ex-marking"],
+        climate_rating_id=refs_set["climate-rating"],
+        wetted_material_id=refs_set["wetted-material"],
+        body_material_id=refs_set["body-material"],
+        process_connection_type_id=refs_set["process-connection-type"],
+        process_connection_size="DN50",
+        cable_entry_type_id=refs_set["cable-entry-type"],
+        cable_entry_count=2,
+    )
+    session.add(m)
+    session.commit()
+    session.refresh(m)
+    return m.id
+
+@pytest.fixture()
+def empty_model(session, refs_set) -> int:
+    """Модель прибора без заводских характеристик (все наследуемые поля NULL)."""
+    from kip_register.db.refs import RefDeviceModel
+    m = RefDeviceModel(
+        name="Пустая модель",
+        device_type_id=refs_set["device-type"],
+        manufacturer_id=refs_set["manufacturer"],
+    )
+    session.add(m)
+    session.commit()
+    session.refresh(m)
+    return m.id
