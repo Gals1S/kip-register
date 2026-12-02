@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from kip_register.db.cabinet import Cabinet
 from kip_register.db.device import Device
 from kip_register.db.model_signal import RefDeviceModelSignal
 from kip_register.db.signal import Signal
@@ -53,17 +54,17 @@ EDITABLE_FIELDS: tuple[str, ...] = (
 @dataclass(frozen=True)
 class FieldSpec:
     """Описание изменяемого поля сигнала."""
-
     name: str
     kind: str  # "int" | "numeric" | "fk"
     ref: str | None = None  # URL справочника для FK
+    fk_model: type | None = None  # Явная модель для проектных сущностей
 
 EDITABLE_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("electrical_implementation_id", "fk", ref="electrical-implementation"),
     FieldSpec("setpoint_level_id", "fk", ref="setpoint-level"),
     FieldSpec("setpoint_value", "numeric"),
     FieldSpec("control_system_id", "fk", ref="control-system"),
-    FieldSpec("target_cabinet_id", "fk", ref="cabinet"),
+    FieldSpec("target_cabinet_id", "fk", ref="cabinet", fk_model=Cabinet),
 )
 
 SPECS_BY_NAME: dict[str, FieldSpec] = {s.name: s for s in EDITABLE_SPECS}
@@ -75,11 +76,7 @@ SPECS_BY_NAME: dict[str, FieldSpec] = {s.name: s for s in EDITABLE_SPECS}
 def signal_to_dict(
     signal: Signal, template: RefDeviceModelSignal | None
 ) -> dict:
-    """Сериализует сигнал: эффективные значения + overrides.
-
-    template — ref_device_model_signal того же position в модели прибора
-    (None — если шаблон не найден; тогда наследовать нечего).
-    """
+    """Сериализует сигнал: эффективные значения + overrides."""
     result = {col.name: getattr(signal, col.name) for col in signal.__table__.columns}
 
     overrides: list[str] = []
@@ -114,11 +111,7 @@ def _get_device(session: Session, device_id: int) -> Device:
 def _templates_by_position(
     session: Session, device: Device
 ) -> dict[str, RefDeviceModelSignal]:
-    """Шаблоны сигналов модели прибора по position.
-
-    Пустой словарь — у прибора нет модели (черновик) или у модели
-    нет состава сигналов.
-    """
+    """Шаблоны сигналов модели прибора по position."""
     if device.ref_device_model_id is None:
         return {}
     templates = session.scalars(
@@ -135,10 +128,7 @@ def _templates_by_position(
 def list_for_device(
     session: Session, device_id: int
 ) -> tuple[list[dict], int]:
-    """Список сигналов прибора с эффективными значениями.
-
-    Нет модели (черновик) — items = [], total = 0.
-    """
+    """Список сигналов прибора с эффективными значениями."""
     device = _get_device(session, device_id)
     templates = _templates_by_position(session, device)
 
@@ -164,11 +154,7 @@ def get_item(session: Session, signal_id: int) -> dict:
 # ---------------------------------------------------------------------------
 
 def _validate_payload(session: Session, data: dict) -> dict:
-    """Проверяет тело PUT; возвращает очищенный словарь изменяемых полей.
-
-    position, device_id и любые другие поля — unknown (400):
-    позиция задаётся шаблоном модели и на приборе не меняется.
-    """
+    """Проверяет тело PUT; возвращает очищенный словарь изменяемых полей."""
     if not isinstance(data, dict):
         raise RefValidationError("Тело запроса должно быть JSON-объектом")
 
@@ -207,7 +193,12 @@ def _validate_value(session: Session, spec: FieldSpec, value) -> object:
                 f"Поле {spec.name} должно быть целым числом (id)",
                 {"field": spec.name},
             )
-        target_model = REFS_BY_URL[spec.ref].model  # type: ignore[index]
+        # Поддержка как справочников, так и проектных сущностей
+        if spec.fk_model is not None:
+            target_model = spec.fk_model
+        else:
+            target_model = REFS_BY_URL[spec.ref].model  # type: ignore[index]
+        
         exists = session.get(target_model, value)
         if exists is None:
             raise RefFKError(
@@ -225,11 +216,7 @@ def _validate_value(session: Session, spec: FieldSpec, value) -> object:
 def update_item(
     session: Session, signal_id: int, data: dict, user: str = DEFAULT_USER
 ) -> dict:
-    """Обновляет переопределяемые поля сигнала.
-
-    null — сброс override (для electrical_implementation_id) или NULL (остальные).
-    position/device_id — unknown (400). updated_at выставляется явно.
-    """
+    """Обновляет переопределяемые поля сигнала."""
     signal = _get_signal(session, signal_id)
     cleaned = _validate_payload(session, data)
     if not cleaned:

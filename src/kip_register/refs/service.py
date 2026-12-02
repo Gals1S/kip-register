@@ -1,6 +1,6 @@
 ﻿"""Generic CRUD для справочников Register.
 
-Работает по реестру (registry.REFS): одна реализация на 18 таблиц.
+Работает по реестру (registry.REFS): одна реализация на 20 таблиц.
 Доменный слой — не знает про Flask; бросает исключения из exceptions.py.
 
 Аудит (CORE-ADR-013): created_by/updated_by заполняются параметром
@@ -43,14 +43,12 @@ MAX_LIMIT = 10000
 # "integer out of range" (500 вместо 404).
 MAX_INTEGER_ID = 2_147_483_647
 
-
 @dataclass
 class ListResult:
     """Результат списка: записи и общее число."""
 
     items: list
     total: int
-
 
 def get_spec(url: str) -> RefSpec:
     """Возвращает описание справочника по URL-имени."""
@@ -59,16 +57,13 @@ def get_spec(url: str) -> RefSpec:
         raise RefUnknown(f"Неизвестный справочник: {url}")
     return spec
 
-
 def to_dict(obj) -> dict:
     """Сериализует запись в словарь по колонкам таблицы."""
     return {col.name: getattr(obj, col.name) for col in obj.__table__.columns}
 
-
 # ---------------------------------------------------------------------------
 # Чтение
 # ---------------------------------------------------------------------------
-
 
 def list_items(
     session: Session, url: str, limit: int | None = None, offset: int = 0
@@ -95,7 +90,6 @@ def list_items(
     items = list(session.scalars(stmt).all())
     return ListResult(items=items, total=total or 0)
 
-
 def get_item(session: Session, url: str, item_id: int) -> object:
     """Одна запись по id.
 
@@ -111,11 +105,9 @@ def get_item(session: Session, url: str, item_id: int) -> object:
         raise RefNotFound(f"Запись {url}#{item_id} не найдена")
     return obj
 
-
 # ---------------------------------------------------------------------------
 # Валидация
 # ---------------------------------------------------------------------------
-
 
 def _validate_payload(
     session: Session, spec: RefSpec, data: dict, *, partial: bool
@@ -163,7 +155,6 @@ def _validate_payload(
 
     return cleaned
 
-
 def _validate_value(
     session: Session, spec: RefSpec, field_spec: FieldSpec, value
 ) -> object:
@@ -196,6 +187,23 @@ def _validate_value(
             )
         return value
 
+    if field_spec.kind == "float":
+        # bool недопустим как число.
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise RefValidationError(
+                f"Поле {field_spec.name} должно быть числом",
+                {"field": field_spec.name},
+            )
+        return float(value)
+
+    if field_spec.kind == "bool":
+        if not isinstance(value, bool):
+            raise RefValidationError(
+                f"Поле {field_spec.name} должно быть логическим значением (true/false)",
+                {"field": field_spec.name},
+            )
+        return value
+
     if field_spec.kind == "fk":
         if isinstance(value, bool) or not isinstance(value, int):
             raise RefValidationError(
@@ -212,7 +220,6 @@ def _validate_value(
         return value
 
     raise RefError(f"Неизвестный тип поля: {field_spec.kind}")
-
 
 def _check_unique(
     session: Session,
@@ -258,11 +265,9 @@ def _check_unique(
                 {"unique": list(group), "values": values},
             )
 
-
 # ---------------------------------------------------------------------------
 # Race-ветка 409: разбор IntegrityError по uq_
 # ---------------------------------------------------------------------------
-
 
 def _unique_fields_for(model, name: str) -> tuple[str, ...] | None:
     """Поля UNIQUE-группы по имени ограничения в модели.
@@ -275,7 +280,6 @@ def _unique_fields_for(model, name: str) -> tuple[str, ...] | None:
         if isinstance(constraint, UniqueConstraint) and constraint.name == name:
             return tuple(col.name for col in constraint.columns)
     return None
-
 
 def _race_duplicate(
     exc: IntegrityError, model, *, values: dict
@@ -298,11 +302,9 @@ def _race_duplicate(
         {"unique": list(fields), "values": group_values},
     )
 
-
 # ---------------------------------------------------------------------------
 # Запись
 # ---------------------------------------------------------------------------
-
 
 def create_item(
     session: Session, url: str, data: dict, user: str = DEFAULT_USER
@@ -332,7 +334,6 @@ def create_item(
     session.commit()
     session.refresh(obj)
     return obj
-
 
 def update_item(
     session: Session, url: str, item_id: int, data: dict, user: str = DEFAULT_USER
@@ -376,7 +377,6 @@ def update_item(
     session.commit()
     session.refresh(obj)
     return obj
-
 
 def delete_item(session: Session, url: str, item_id: int) -> None:
     """Удаляет запись справочника."""

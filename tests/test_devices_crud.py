@@ -229,19 +229,18 @@ class TestUnique:
         assert body["details"]["unique"] == ["project_id", "tag"]
         assert body["details"]["values"]["tag"] == "PT-1"
 
-    def test_duplicate_tag_different_project(self, client, project, model_with_signals):
+    def test_duplicate_tag_different_project(self, client, project, model_with_signals, session):
         """Одинаковый tag в разных проектах допустим."""
         _create(client, project.id, model_with_signals, tag="PT-1")
         
-        # Создаем второй проект
-        proj2_payload = {"code": "TEST-02", "name": "Второй проект", "tag_prefix": "T2"}
-        resp2 = client.post("/api/projects", json=proj2_payload)
-        assert resp2.status_code == 201
-        project2_id = resp2.get_json()["id"]
+        from kip_register.db.project import Project
+        proj2 = Project(code="TEST-02", name="Второй проект", tag_prefix="T2")
+        session.add(proj2)
+        session.commit()
 
         response = client.post(
             "/api/devices",
-            json={"project_id": project2_id, "tag": "PT-1", "ref_device_model_id": model_with_signals},
+            json={"project_id": proj2.id, "tag": "PT-1", "ref_device_model_id": model_with_signals},
         )
         assert response.status_code == 201
 
