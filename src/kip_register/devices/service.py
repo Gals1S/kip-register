@@ -243,7 +243,10 @@ def _check_tag_unique(session: Session, project_id: int, tag: str, exclude_id: i
     if exclude_id is not None:
         stmt = stmt.where(Device.id != exclude_id)
     if session.scalar(stmt.limit(1)) is not None:
-        raise RefDuplicateError(f"Прибор с tag={tag!r} уже существует в этом проекте", {"unique": ["project_id", "tag"], "values": {"tag": tag}})
+        raise RefDuplicateError(
+            f"Прибор с tag={tag!r} уже существует в этом проекте",
+            {"unique": ["project_id", "tag"], "values": {"project_id": project_id, "tag": tag}},
+        )
 
 # ---------------------------------------------------------------------------
 # Синхронизация сигналов при смене модели
@@ -325,7 +328,7 @@ def apply_model_change(session: Session, device_id: int, new_model_id: int | Non
         signal = current[position]
         template = templates.get(position)
         if "electrical_implementation_id" in reset:
-            signal.electrical_implementation_id = template.electrical_implementation_id if template else None
+            signal.electrical_implementation_id = None  # Снимаем override, значение наследуется из шаблона
         if "setpoint_level_id" in reset:
             signal.setpoint_level_id = None
         if "setpoint_value" in reset:

@@ -1,6 +1,6 @@
 REG-CONTRACT: API приборов Register
 Проект: KIP_Register
-Дата: 04.12.2026
+Дата: 05.12.2026
 Назначение: карта контрактов для независимого Black-box тестирования API приборов.
 Документ описывает внешнее поведение API: эндпоинты, форматы, коды ошибок.
 Внутренняя реализация не описывается — тестировщик проверяет поведение через HTTP.
@@ -160,7 +160,7 @@ Query-параметры:
 - `new_model_id` отсутствует → 400, `details.field = "new_model_id"`
 - `new_model_id` не целое и не `null` (bool, float, строка) → 400, `details.field = "new_model_id"`
 - Прибор не найден → 404
-- `new_model_id` задан, но модель не найдена → 400, `details.field`, `details.ref`, `details.id`
+- `new_model_id` задан, но модель не найдена → 400, `details.field = "new_model_id"`, `details.ref = "device-model"`, `details.id`
 
 6.2. POST /api/devices/<id>/change-model — применение изменений
 
@@ -201,7 +201,7 @@ Query-параметры:
 - `reset_fields` с дубликатами → OK (идемпотентно, дубликаты убираются)
 - `new_model_id: null` + непустой `reset_fields` → `reset_fields` игнорируется (сигналы удаляются, 200)
 - Прибор не найден → 404
-- `new_model_id` задан, но модель не найдена → 400, `details.field`, `details.ref`, `details.id`
+- `new_model_id` задан, но модель не найдена → 400, `details.field = "new_model_id"`, `details.ref = "device-model"`, `details.id`
 
 7. Формат ошибок
 
