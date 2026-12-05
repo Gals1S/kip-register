@@ -418,6 +418,10 @@ def create_item(session: Session, data: dict, user: str = DEFAULT_USER) -> dict:
     return device_to_dict(device, _model_for(session, device))
 
 def update_item(session: Session, item_id: int, data: dict, user: str = DEFAULT_USER) -> dict:
+    """Частичное обновление прибора.
+    При сбросе модели в NULL (ref_device_model_id: null) сигналы удаляются 
+    в соответствии с §7.3 REG-ARCH-db.md.
+    """
     device = _get_device(session, item_id)
     cleaned = _validate_payload(session, data, partial=True)
     if not cleaned:
@@ -426,6 +430,12 @@ def update_item(session: Session, item_id: int, data: dict, user: str = DEFAULT_
     if "tag" in cleaned:
         project_id = cleaned.get("project_id", device.project_id)
         _check_tag_unique(session, project_id, cleaned["tag"], exclude_id=device.id)
+
+    # Устранение расхождения с §7.3: удаление сигналов при сбросе модели в NULL
+    if "ref_device_model_id" in cleaned and cleaned["ref_device_model_id"] is None:
+        session.execute(
+            delete(Signal).where(Signal.device_id == device.id)
+        )
 
     snapshot = {f.name: cleaned.get(f.name, getattr(device, f.name)) for f in DEVICE_FIELDS}
 
