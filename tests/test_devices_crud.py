@@ -388,3 +388,51 @@ class TestModelChange:
         )
         assert response.status_code == 400
         assert "invalid_field" in response.get_json()["error"]
+
+class TestPutModelChange:
+    def test_put_change_model_forbidden(self, client, project, model_with_signals, empty_model):
+        """Смена модели с одной непустой на другую через PUT запрещена (CORE-TASK-010)."""
+        device = _create(client, project.id, model_with_signals, tag="PT-1")
+        response = client.put(
+            f"/api/devices/{device['id']}",
+            json={"ref_device_model_id": empty_model}
+        )
+        assert response.status_code == 400
+        body = response.get_json()
+        assert body["details"]["field"] == "ref_device_model_id"
+        assert "change-model" in body["error"]
+
+    def test_put_assign_model_to_draft_does_not_create_signals(self, client, project, model_with_signals):
+        """Первичное назначение модели через PUT НЕ создаёт сигналы (CORE-TASK-010).
+        Для создания сигналов требуется явный вызов POST /api/devices/<id>/change-model.
+        """
+        device = _create(client, project.id, None, tag="PT-1")
+        assert device["ref_device_model_id"] is None
+        
+        response = client.put(
+            f"/api/devices/{device['id']}",
+            json={"ref_device_model_id": model_with_signals}
+        )
+        assert response.status_code == 200
+        updated = response.get_json()
+        assert updated["ref_device_model_id"] == model_with_signals
+        
+        signals_resp = client.get(f"/api/devices/{device['id']}/signals")
+        assert signals_resp.get_json()["total"] == 0  # Сигналы создаются только через change-model
+
+    def test_put_reset_model_to_null_deletes_signals(self, client, project, model_with_signals):
+        """Сброс модели в null через PUT удаляет сигналы (§7.3 REG-ARCH-db.md, CORE-TASK-010)."""
+        device = _create(client, project.id, model_with_signals, tag="PT-1")
+        signals_resp = client.get(f"/api/devices/{device['id']}/signals")
+        assert signals_resp.get_json()["total"] == 2
+        
+        response = client.put(
+            f"/api/devices/{device['id']}",
+            json={"ref_device_model_id": None}
+        )
+        assert response.status_code == 200
+        updated = response.get_json()
+        assert updated["ref_device_model_id"] is None
+        
+        signals_resp_after = client.get(f"/api/devices/{device['id']}/signals")
+        assert signals_resp_after.get_json()["total"] == 0

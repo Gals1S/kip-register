@@ -700,54 +700,6 @@ class TestChangeModelResetToNull:
         assert data["items"] == []
         assert data["total"] == 0
 
-    def test_put_nonnull_model_does_not_recreate_signals(
-        self, client, project, model_with_signals, model_v2
-    ):
-        """Случай 3 (отличие): PUT с непустым ref_device_model_id НЕ пересоздаёт сигналы.
-
-        Контракт §5: PUT с непустой моделью не синхронизирует сигналы.
-        Состав и id сигналов сохраняются, даже если шаблон новой модели отличается.
-        """
-        resp = client.post("/api/devices", json={
-            "project_id": project.id, "tag": "PT-001",
-            "ref_device_model_id": model_with_signals,
-        })
-        device_id = resp.get_json()["id"]
-
-        before = client.get(f"/api/devices/{device_id}/signals").get_json()["items"]
-        before_ids = {s["id"] for s in before}
-        before_positions = {s["position"] for s in before}
-        assert before_positions == {"AI1", "DI1"}
-
-        resp = client.put(f"/api/devices/{device_id}", json={
-            "ref_device_model_id": model_v2,
-        })
-        assert resp.status_code == 200
-        assert resp.get_json()["ref_device_model_id"] == model_v2
-
-        after = client.get(f"/api/devices/{device_id}/signals").get_json()["items"]
-        # Состав не изменился
-        assert {s["id"] for s in after} == before_ids
-        assert {s["position"] for s in after} == before_positions
-
-    def test_put_nonnull_model_preserves_overrides(
-        self, client, project, model_with_signals, model_v2, refs_set
-    ):
-        """PUT с непустой моделью не трогает overrides прибора."""
-        resp = client.post("/api/devices", json={
-            "project_id": project.id, "tag": "PT-001",
-            "ref_device_model_id": model_with_signals,
-            "ip_rating_id": refs_set["ip-rating"],
-        })
-        device_id = resp.get_json()["id"]
-        assert "ip_rating_id" in resp.get_json()["overrides"]
-
-        resp = client.put(f"/api/devices/{device_id}", json={
-            "ref_device_model_id": model_v2,
-        })
-        assert "ip_rating_id" in resp.get_json()["overrides"]
-
-
 # ===========================================================================
 # Ошибки change-model
 # ===========================================================================

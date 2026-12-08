@@ -119,36 +119,21 @@ class TestInheritance:
         assert updated["ip_rating_id"] == refs_set["ip-rating"]
         assert "ip_rating_id" in updated["overrides"]
 
-    def test_change_model_recalculates(self, client, project, model, empty_model, refs_set):
-        """Смена ref_device_model_id → эффективные пересчитываются от новой модели."""
-        device = _create_device(client, project.id, model)
+    def test_change_model_via_put_is_forbidden(self, client, project, model, empty_model, refs_set):
+        """Смена модели с одной непустой на другую через PUT запрещена (CORE-TASK-010).
+        Для смены модели необходимо использовать POST /api/devices/<id>/change-model.
+        """
+        device = _create_device(client, project.id, model, process_connection_size="DN100")
         assert device["ip_rating_id"] == refs_set["ip-rating"]
 
         response = client.put(
             f"/api/devices/{device['id']}",
             json={"ref_device_model_id": empty_model},
         )
-        assert response.status_code == 200
-        updated = response.get_json()
-        # Новая модель пустая, override нет → NULL
-        assert updated["ip_rating_id"] is None
-        assert updated["overrides"] == []
-
-    def test_change_model_keeps_overrides(self, client, project, model, empty_model):
-        """Смена модели: переопределения сохраняются."""
-        device = _create_device(client, project.id, model, process_connection_size="DN100")
-        assert "process_connection_size" in device["overrides"]
-
-        response = client.put(
-            f"/api/devices/{device['id']}",
-            json={"ref_device_model_id": empty_model},
-        )
-        updated = response.get_json()
-        # Override сохранился
-        assert updated["process_connection_size"] == "DN100"
-        assert "process_connection_size" in updated["overrides"]
-        # Наследуемое без override — из новой модели (NULL)
-        assert updated["ip_rating_id"] is None
+        assert response.status_code == 400
+        body = response.get_json()
+        assert body["details"]["field"] == "ref_device_model_id"
+        assert "change-model" in body["error"]
 
     def test_non_inherited_null_is_empty(self, client, project, model):
         """Поле уровня 3: null = пусто, не наследуется."""

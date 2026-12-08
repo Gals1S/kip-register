@@ -434,11 +434,24 @@ def update_item(session: Session, item_id: int, data: dict, user: str = DEFAULT_
         project_id = cleaned.get("project_id", device.project_id)
         _check_tag_unique(session, project_id, cleaned["tag"], exclude_id=device.id)
 
-    # Устранение расхождения с §7.3: удаление сигналов при сбросе модели в NULL
-    if "ref_device_model_id" in cleaned and cleaned["ref_device_model_id"] is None:
-        session.execute(
-            delete(Signal).where(Signal.device_id == device.id)
-        )
+        # CORE-TASK-010: Управление сменой модели через PUT
+    # CORE-TASK-010: Управление сменой модели через PUT
+    if "ref_device_model_id" in cleaned:
+        new_model_id = cleaned["ref_device_model_id"]
+        current_model_id = device.ref_device_model_id
+        
+        if current_model_id is not None and new_model_id is not None and current_model_id != new_model_id:
+            # Запрещена смена с одной непустой модели на другую
+            raise RefValidationError(
+                "Смена модели через PUT запрещена. Используйте POST /api/devices/<id>/change-model",
+                {"field": "ref_device_model_id"}
+            )
+        elif new_model_id is None:
+            # Сброс модели в черновик: удаляем сигналы (§7.3 REG-ARCH-db.md)
+            session.execute(delete(Signal).where(Signal.device_id == device.id))
+        # Примечание: если current_model_id is None и new_model_id is not None,
+        # мы просто обновляем поле ref_device_model_id, сигналы НЕ создаются.
+        # Их создание требует явного вызова POST /api/devices/<id>/change-model.
 
     snapshot = {f.name: cleaned.get(f.name, getattr(device, f.name)) for f in DEVICE_FIELDS}
 

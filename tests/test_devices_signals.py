@@ -36,20 +36,22 @@ class TestAutoCreate:
         assert response.get_json()["total"] == 0
 
 class TestRecreate:
-    def test_put_does_not_sync_signals_safety(self, client, project, model_with_signals, empty_model):
-        """PUT изменяет модель, но НЕ трогает сигналы (защита от случайной потери данных)."""
+    def test_put_change_non_null_model_forbidden(self, client, project, model_with_signals, empty_model):
+        """Попытка смены модели с одной непустой на другую через PUT возвращает 400 (CORE-TASK-010)."""
         device = _create(client, project.id, "PT-1", model_with_signals)
         assert client.get(f"/api/devices/{device['id']}/signals").get_json()["total"] == 2
         
-        # Меняем модель через PUT
+        # Попытка изменить модель через PUT
         response = client.put(
             f"/api/devices/{device['id']}",
             json={"ref_device_model_id": empty_model}
         )
-        assert response.status_code == 200
-        assert response.get_json()["ref_device_model_id"] == empty_model
+        assert response.status_code == 400
+        body = response.get_json()
+        assert body["details"]["field"] == "ref_device_model_id"
+        assert "change-model" in body["error"]
         
-        # Сигналы ДОЛЖНЫ остаться старыми (2 шт), потому что PUT не синхронизирует
+        # Сигналы остаются нетронутыми, так как операция отклонена
         signals_resp = client.get(f"/api/devices/{device['id']}/signals")
         assert signals_resp.get_json()["total"] == 2
 
