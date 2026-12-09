@@ -19,8 +19,11 @@ from kip_register.refs.exceptions import (
 
 DEFAULT_USER = "system"
 MAX_LIMIT = 10000
+MAX_INTEGER_ID = 2_147_483_647
 
 def _get_project(session: Session, project_id: int) -> Project:
+    if project_id < 1 or project_id > MAX_INTEGER_ID:
+        raise RefNotFound(f"Проект с id={project_id} не найден")
     project = session.get(Project, project_id)
     if project is None:
         raise RefNotFound(f"Проект с id={project_id} не найден")
@@ -87,8 +90,10 @@ def list_items(session: Session, limit: int | None, offset: int) -> tuple[list[d
         raise RefValidationError("Параметр offset должен быть целым числом >= 0", {"field": "offset"})
         
     query = select(Project).order_by(Project.id)
+    if offset:
+        query = query.offset(offset)
     if limit is not None:
-        query = query.limit(limit).offset(offset)
+        query = query.limit(limit)
         
     items = session.scalars(query).all()
     total = session.scalar(select(func.count()).select_from(Project))
