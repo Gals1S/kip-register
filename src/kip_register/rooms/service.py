@@ -9,25 +9,32 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from kip_register.db.project import Project
 from kip_register.db.room import Room
 from kip_register.refs.exceptions import (
     RefDuplicateError,
     RefError,
+    RefFKError,
     RefInUseError,
     RefNotFound,
     RefValidationError,
 )
+from kip_register.refs.registry import REFS_BY_URL
 
 DEFAULT_USER = "system"
 MAX_LIMIT = 10000
+MAX_INTEGER_ID = 2_147_483_647
 
 def _get_room(session: Session, room_id: int) -> Room:
+    # REG-010-002: защита от NumericValueOutOfRange в БД
+    if room_id < 1 or room_id > MAX_INTEGER_ID:
+        raise RefNotFound(f"Помещение с id={room_id} не найдено")
     room = session.get(Room, room_id)
     if room is None:
         raise RefNotFound(f"Помещение с id={room_id} не найдено")
     return room
 
-def _validate_payload(data: dict, partial: bool, existing_room: Room | None = None) -> dict:
+def _validate_payload(session: Session, data: dict, partial: bool, existing_room: Room | None = None) -> dict:
     if not isinstance(data, dict):
         raise RefValidationError("Тело запроса должно быть JSON-объектом")
     
@@ -54,8 +61,8 @@ def _validate_payload(data: dict, partial: bool, existing_room: Room | None = No
             
         val = data[field]
         
-        # Проверка на изменение неизменяемых полей
-        if partial and existing_room is not None and field in ("deck", "construction_area"):
+        # REG-GAP-002: project_id, deck и construction_area неизменяемы после создания
+        if partial and existing_room is not None and field in ("deck", "construction_area", "project_id"):
             raise RefValidationError(
                 f"Поле {field} нельзя изменить после создания", 
                 {"field": field}
@@ -87,6 +94,24 @@ def _validate_payload(data: dict, partial: bool, existing_room: Room | None = No
             cleaned[field] = val
         else:
             raise RefValidationError(f"Поле {field} имеет неверный тип", {"field": field})
+
+    # REG-010-003: явная проверка существования FK записей до записи в БД
+    if "project_id" in cleaned and cleaned["project_id"] is not None:
+        if session.get(Project, cleaned["project_id"]) is None:
+            raise RefFKError(
+                f"Поле project_id: запись project#{cleaned['project_id']} не найдена",
+                {"field": "project_id", "ref": "project", "id": cleaned["project_id"]}
+            )
+    
+    for fk_field in ("required_ip_rating_id", "required_ex_marking_id", "required_climate_rating_id"):
+        if fk_field in cleaned and cleaned[fk_field] is not None:
+            ref_name = fk_field.replace("_id", "").replace("required_", "").replace("_", "-")
+            target_model = REFS_BY_URL[ref_name].model
+            if session.get(target_model, cleaned[fk_field]) is None:
+                raise RefFKError(
+                    f"Поле {fk_field}: запись {ref_name}#{cleaned[fk_field]} не найдена",
+                    {"field": fk_field, "ref": ref_name, "id": cleaned[fk_field]}
+                )
             
     return cleaned
 
@@ -121,8 +146,11 @@ def list_items(session: Session, project_id: int | None, limit: int | None, offs
         query = query.where(Room.project_id == project_id)
     query = query.order_by(Room.id)
     
+    # REG-010-001: offset применяется независимо от наличия limit
+    if offset:
+        query = query.offset(offset)
     if limit is not None:
-        query = query.limit(limit).offset(offset)
+        query = query.limit(limit)
         
     items = session.scalars(query).all()
     
@@ -138,7 +166,7 @@ def get_item(session: Session, room_id: int) -> dict:
     return _room_to_dict(room)
 
 def create_item(session: Session, data: dict, user: str = DEFAULT_USER) -> dict:
-    cleaned = _validate_payload(data, partial=False)
+    cleaned = _validate_payload(session, data, partial=False)
     
     room = Room(**cleaned)
     if hasattr(room, "created_by"):
@@ -166,7 +194,7 @@ def create_item(session: Session, data: dict, user: str = DEFAULT_USER) -> dict:
 
 def update_item(session: Session, room_id: int, data: dict, user: str = DEFAULT_USER) -> dict:
     room = _get_room(session, room_id)
-    cleaned = _validate_payload(data, partial=True, existing_room=room)
+    cleaned = _validate_payload(session, data, partial=True, existing_room=room)
     
     if not cleaned:
         raise RefValidationError("Нет полей для обновления")
@@ -204,7 +232,7 @@ def delete_item(session: Session, room_id: int) -> None:
         # Проверка на нарушение внешнего ключа (NO ACTION)
         if "violates foreign key constraint" in str(exc.orig).lower() or "restrict" in str(exc.orig).lower():
             raise RefInUseError(
-                "Невозможно удалить помещение, на которое ссылаются узлы (приборы, шкафы, коробки)",
-                {"code": "in_use"}
+                "Невозможно удалить помещение, на которое ссылаются узлы",
+                {"code": "in_use", "message": "Невозможно удалить помещение, на которое ссылаются узлы"}
             )
         raise RefError("Ошибка целостности данных при удалении") from exc
